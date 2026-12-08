@@ -17,19 +17,32 @@ import {
   ChevronRight,
   ShieldCheck,
   Disc3,
-  Award
+  Award,
+  LogOut,
+  LogIn
 } from 'lucide-react';
 import StudioCard from '../components/StudioCard';
 import BandCard from '../components/BandCard';
+import { useAuth } from '../context/AuthContext';
 
 export default function ProfileView({ 
   onSelectStudio, 
   onSelectBand, 
   onSelectJam,
-  onPlaySample 
+  onPlaySample,
+  onNavigate 
 }) {
+  const { user: authUser, logout, isAuthenticated } = useAuth();
   const [activeTab, setActiveTab] = useState('bookings');
-  const user = CURRENT_USER;
+  
+  const user = authUser ? {
+    ...CURRENT_USER,
+    name: authUser.fullName,
+    handle: authUser.email || authUser.mobile || '@musician',
+    avatar: authUser.avatarUrl || CURRENT_USER.avatar,
+    bio: authUser.bio || CURRENT_USER.bio,
+    role: `Musician • ${authUser.primaryInstrument || 'Jammer'}`,
+  } : CURRENT_USER;
 
   const savedStudioObjects = STUDIOS.filter(s => user.savedStudios.includes(s.id));
   const favoriteBandObjects = BANDS.filter(b => user.favoriteBands.includes(b.id));
@@ -90,6 +103,26 @@ export default function ProfileView({
               <button className="px-5 py-2.5 rounded-full bg-[#dfa06e] text-[#090807] font-bold text-xs hover:bg-[#e8b082] transition-colors cursor-pointer shadow-md">
                 Edit Musician Bio
               </button>
+              {isAuthenticated ? (
+                <button
+                  onClick={() => {
+                    logout();
+                    if (onNavigate) onNavigate('home');
+                  }}
+                  className="px-4 py-2.5 rounded-full bg-[#1b1612] hover:bg-red-950/20 text-red-400 border border-red-500/20 font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => onNavigate && onNavigate('login')}
+                  className="px-4 py-2.5 rounded-full bg-[#1b1612] hover:bg-[#261f19] text-[#dfa06e] border border-[#dfa06e]/30 font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  <span>Sign In</span>
+                </button>
+              )}
             </div>
 
           </div>

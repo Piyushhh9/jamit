@@ -8,11 +8,15 @@ import {
   Sparkles, 
   ChevronDown, 
   Check, 
-  Radio,
-  SlidersHorizontal,
-  PlusCircle
+  Radio, 
+  SlidersHorizontal, 
+  PlusCircle,
+  LogIn,
+  LogOut,
+  User
 } from 'lucide-react';
 import { LOCATIONS, CURRENT_USER } from '../data/mockData';
+import { useAuth } from '../context/AuthContext';
 
 export default function Navbar({ 
   activeTab, 
@@ -22,10 +26,12 @@ export default function Navbar({
   onOpenSearch, 
   onOpenCreateJam 
 }) {
+  const { user, logout, isAuthenticated } = useAuth();
   const [isScrolled, setIsScrolled] = useState(false);
   const [cityDropdownOpen, setCityDropdownOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationOpen, setNotificationOpen] = useState(false);
+  const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -213,21 +219,73 @@ export default function Navbar({
                 )}
               </div>
 
-              {/* User Avatar */}
-              <button
-                onClick={() => setActiveTab('profile')}
-                className="relative group cursor-pointer focus:outline-none"
-                title="Your Musician Profile"
-              >
-                <div className="w-9 h-9 rounded-full overflow-hidden ring-1 ring-white/20 group-hover:ring-[#dfa06e] transition-all">
-                  <img
-                    src={CURRENT_USER.avatar}
-                    alt={CURRENT_USER.name}
-                    className="w-full h-full object-cover"
-                  />
+              {/* User Avatar & Auth Controls */}
+              {isAuthenticated ? (
+                <div className="relative">
+                  <button
+                    onClick={() => setProfileDropdownOpen(!profileDropdownOpen)}
+                    className="relative group cursor-pointer focus:outline-none flex items-center"
+                    title="Your Musician Account"
+                  >
+                    <div className="w-9 h-9 rounded-full overflow-hidden ring-1 ring-white/20 group-hover:ring-[#dfa06e] transition-all bg-[#14110e]">
+                      <img
+                        src={user?.avatarUrl || CURRENT_USER.avatar}
+                        alt={user?.fullName || 'Musician'}
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full ring-2 ring-[#090807]" />
+                  </button>
+
+                  {/* Profile Dropdown Menu */}
+                  {profileDropdownOpen && (
+                    <div className="absolute right-0 mt-2 w-64 glass-modal rounded-2xl p-3 border border-white/10 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150">
+                      <div className="px-3 py-2 border-b border-white/8">
+                        <div className="font-bold text-sm text-[#f6f2ec] truncate">{user?.fullName}</div>
+                        <div className="text-[11px] text-[#b5aba0] truncate">{user?.email || user?.mobile}</div>
+                        <span className="inline-block mt-1 text-[9px] uppercase tracking-wider font-semibold text-[#dfa06e] bg-[#dfa06e]/15 px-2 py-0.5 rounded-full border border-[#dfa06e]/30">
+                          {user?.role || 'Musician'}
+                        </span>
+                      </div>
+
+                      <div className="mt-2 space-y-1">
+                        <button
+                          onClick={() => {
+                            setActiveTab('profile');
+                            setProfileDropdownOpen(false);
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-[#b5aba0] hover:text-white hover:bg-white/5 transition-colors cursor-pointer text-left"
+                        >
+                          <User className="w-3.5 h-3.5 text-[#dfa06e]" />
+                          <span>Musician Profile</span>
+                        </button>
+
+                        <button
+                          onClick={() => {
+                            logout();
+                            setProfileDropdownOpen(false);
+                            setActiveTab('home');
+                          }}
+                          className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs text-red-400 hover:text-red-300 hover:bg-red-950/20 transition-colors cursor-pointer text-left"
+                        >
+                          <LogOut className="w-3.5 h-3.5" />
+                          <span>Sign Out</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <span className="absolute bottom-0 right-0 w-2.5 h-2.5 bg-emerald-500 rounded-full ring-2 ring-[#090807]" />
-              </button>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setActiveTab('login')}
+                    className="flex items-center gap-1.5 text-xs font-semibold text-[#f6f2ec] bg-[#1b1612]/80 hover:bg-[#261f19] border border-white/10 hover:border-[#dfa06e]/40 px-3.5 py-1.5 rounded-full transition-all cursor-pointer shadow-sm"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-[#dfa06e]" />
+                    <span>Sign In</span>
+                  </button>
+                </div>
+              )}
 
               {/* Mobile Menu Toggle */}
               <button
@@ -263,6 +321,46 @@ export default function Navbar({
                 </button>
               ))}
             </div>
+
+            {/* Mobile Auth Button */}
+            {isAuthenticated ? (
+              <div className="flex items-center justify-between p-3 rounded-xl bg-[#14110e] border border-white/5">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-full overflow-hidden ring-1 ring-[#dfa06e]">
+                    <img
+                      src={user?.avatarUrl || CURRENT_USER.avatar}
+                      alt={user?.fullName || 'Musician'}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="text-left">
+                    <div className="text-xs font-bold text-[#f6f2ec]">{user?.fullName}</div>
+                    <div className="text-[10px] text-[#787067]">{user?.email || user?.mobile}</div>
+                  </div>
+                </div>
+                <button
+                  onClick={() => {
+                    logout();
+                    setMobileMenuOpen(false);
+                    setActiveTab('home');
+                  }}
+                  className="text-xs text-red-400 hover:text-red-300 px-2.5 py-1 rounded-lg bg-red-950/20 border border-red-500/20"
+                >
+                  Sign Out
+                </button>
+              </div>
+            ) : (
+              <button
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  setActiveTab('login');
+                }}
+                className="w-full py-2.5 rounded-xl bg-[#1b1612] border border-[#dfa06e]/30 text-[#dfa06e] font-semibold text-sm flex items-center justify-center gap-2"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Sign In / Create Account</span>
+              </button>
+            )}
 
             <button
               onClick={() => {

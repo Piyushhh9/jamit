@@ -18,11 +18,18 @@ import LearnView from './views/LearnView';
 import ProfileView from './views/ProfileView';
 import AllStudiosView from './views/AllStudiosView';
 
+// Auth Views
+import LoginView from './views/LoginView';
+import RegisterView from './views/RegisterView';
+import ForgotPasswordView from './views/ForgotPasswordView';
+import { AuthProvider, useAuth } from './context/AuthContext';
+
 import { LOCATIONS, STUDIOS, JAMS, CURRENT_USER } from './data/mockData';
 
-export default function App() {
-  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'jam' | 'studio' | 'learn' | 'profile' | 'all-studios'
+function MainApp() {
+  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'jam' | 'studio' | 'learn' | 'profile' | 'all-studios' | 'login' | 'register' | 'forgot-password'
   const [selectedCity, setSelectedCity] = useState(LOCATIONS[0]);
+  const { user, isAuthenticated } = useAuth();
   
   // Modals state
   const [selectedStudio, setSelectedStudio] = useState(null);
@@ -73,6 +80,22 @@ export default function App() {
     setActiveTab('studio');
   };
 
+  const handleAuthSuccess = (authenticatedUser, message = 'Authenticated successfully! 🎸') => {
+    showToast('Welcome to Jammit! 🎸', message);
+    setActiveTab('home');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenHostJam = () => {
+    if (!isAuthenticated) {
+      showToast('Authentication Required', 'Please sign in or create an account to host a jam session.');
+      setActiveTab('login');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setIsCreateJamOpen(true);
+  };
+
   return (
     <div className="min-h-screen bg-[#090807] text-[#f6f2ec] flex flex-col selection:bg-[#dfa06e]/30 selection:text-white relative">
       
@@ -88,7 +111,7 @@ export default function App() {
         selectedCity={selectedCity}
         setSelectedCity={setSelectedCity}
         onOpenSearch={() => setIsSearchOpen(true)}
-        onOpenCreateJam={() => setIsCreateJamOpen(true)}
+        onOpenCreateJam={handleOpenHostJam}
       />
 
       {/* Main Body Page Views */}
@@ -120,7 +143,7 @@ export default function App() {
         {activeTab === 'studio' && (
           <StudioView
             onSelectJam={setSelectedJam}
-            onOpenCreateJam={() => setIsCreateJamOpen(true)}
+            onOpenCreateJam={handleOpenHostJam}
             selectedCity={selectedCity}
             setSelectedCity={setSelectedCity}
           />
@@ -138,6 +161,7 @@ export default function App() {
             onSelectBand={setSelectedBand}
             onSelectJam={setSelectedJam}
             onPlaySample={handlePlaySample}
+            onNavigate={setActiveTab}
           />
         )}
 
@@ -151,6 +175,37 @@ export default function App() {
             onPlaySample={handlePlaySample}
             selectedCity={selectedCity}
             setSelectedCity={setSelectedCity}
+          />
+        )}
+
+        {/* Authentication Views */}
+        {activeTab === 'login' && (
+          <LoginView
+            onNavigate={(tab) => {
+              setActiveTab(tab);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSuccess={handleAuthSuccess}
+          />
+        )}
+
+        {activeTab === 'register' && (
+          <RegisterView
+            onNavigate={(tab) => {
+              setActiveTab(tab);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSuccess={handleAuthSuccess}
+          />
+        )}
+
+        {activeTab === 'forgot-password' && (
+          <ForgotPasswordView
+            onNavigate={(tab) => {
+              setActiveTab(tab);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onSuccess={handleAuthSuccess}
           />
         )}
       </main>
@@ -241,5 +296,13 @@ export default function App() {
       )}
 
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <MainApp />
+    </AuthProvider>
   );
 }
