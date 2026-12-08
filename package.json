@@ -3,13 +3,18 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "concurrently -k -n SERVER,CLIENT -c yellow,cyan \"npm --prefix backend start\" \"vite\"",
     "dev:client": "vite",
     "dev:server": "npm --prefix backend start",
+    "start": "npm --prefix backend start",
     "db:migrate": "npm --prefix backend run db:migrate",
     "db:seed": "npm --prefix backend run db:seed",
     "build": "vite build",
+    "build:all": "npm --prefix backend install && npm run build",
     "lint": "oxlint",
     "preview": "vite preview"
   },

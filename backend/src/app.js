@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
@@ -19,12 +21,20 @@ import { uploadRoutes } from './routes/uploadRoutes.js';
 export function createApp() {
   const app = express();
 
+  const extraOrigins = String(process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   const allowedOrigins = new Set([
     env.FRONTEND_URL,
+    ...(process.env.RAILWAY_PUBLIC_DOMAIN ? [`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`] : []),
+    ...extraOrigins,
     'http://localhost:5173',
     'http://127.0.0.1:5173',
   ]);
 
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
 
   app.use(
@@ -89,13 +99,36 @@ export function createApp() {
   app.use('/api/notifications', notificationRoutes);
   app.use('/api/uploads', uploadRoutes);
 
-  // 404 Handler
-  app.use((_req, res) => {
+  // API 404 Handler (keep SPA routes falling through to Vite build)
+  app.use('/api', (_req, res) => {
     res.status(404).json({
       success: false,
       error: {
         code: 'NOT_FOUND',
         message: 'The requested API route was not found.',
+      },
+    });
+  });
+
+  // Serve built React frontend in production (single-service deploy support)
+  const indexHtmlPath = path.join(env.DIST_DIR, 'index.html');
+  if (fs.existsSync(indexHtmlPath)) {
+    app.use(express.static(env.DIST_DIR));
+    app.get('*', (req, res, next) => {
+      if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+        return next();
+      }
+      return res.sendFile(indexHtmlPath);
+    });
+  }
+
+  // Fallback 404 Handler when frontend build isn't present
+  app.use((_req, res) => {
+    res.status(404).json({
+      success: false,
+      error: {
+        code: 'NOT_FOUND',
+        message: 'The requested resource was not found.',
       },
     });
   });

@@ -112,9 +112,15 @@ export async function runMigrations({ withSeeds = false } = {}) {
   });
 
   try {
-    await connection.query(
-      `CREATE DATABASE IF NOT EXISTS \`${env.DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
-    );
+    try {
+      await connection.query(
+        `CREATE DATABASE IF NOT EXISTS \`${env.DB_NAME}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`
+      );
+    } catch (err) {
+      if (err.code !== 'ER_DBACCESS_DENIED_ERROR' && err.code !== 'ER_ACCESS_DENIED_ERROR') {
+        throw err;
+      }
+    }
     await connection.query(`USE \`${env.DB_NAME}\``);
 
     const files = (await fs.readdir(MIGRATIONS_DIR))
