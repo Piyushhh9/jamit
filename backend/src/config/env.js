@@ -15,7 +15,7 @@ export const env = Object.freeze({
   DB_HOST: process.env.DB_HOST || '127.0.0.1',
   DB_PORT: Number(process.env.DB_PORT || 3306),
   DB_USER: process.env.DB_USER || 'root',
-  DB_PASSWORD: process.env.DB_PASSWORD || '',
+  DB_PASSWORD: process.env.DB_PASSWORD || 'root',
   DB_NAME: process.env.DB_NAME || 'jammit_db',
 
   // Session & JWT
@@ -25,23 +25,46 @@ export const env = Object.freeze({
   SESSION_COOKIE_MAX_AGE_DAYS: Number(process.env.SESSION_COOKIE_MAX_AGE_DAYS || 7),
   COOKIE_SECURE: process.env.COOKIE_SECURE === 'true' || process.env.NODE_ENV === 'production',
 
-  // OTP
-  DEV_OTP_CONSOLE: process.env.DEV_OTP_CONSOLE !== 'false',
+  // Email-Only OTP Configuration (5-minute expiry by default)
   OTP_EXPIRY_MINUTES: Number(process.env.OTP_EXPIRY_MINUTES || 5),
   OTP_RESEND_COOLDOWN_SECONDS: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 30),
   OTP_MAX_ATTEMPTS: Number(process.env.OTP_MAX_ATTEMPTS || 5),
+  PENDING_REGISTRATION_EXPIRY_MINUTES: Number(process.env.PENDING_REGISTRATION_EXPIRY_MINUTES || 30),
 
-  // Email Delivery
+  // Email Delivery (NodeMailer SMTP — Required for Email OTP in dev & prod)
   EMAIL_MOCK_MODE: process.env.EMAIL_MOCK_MODE !== 'false',
-  SMTP_HOST: process.env.SMTP_HOST || '',
-  SMTP_PORT: Number(process.env.SMTP_PORT || 587),
-  SMTP_SECURE: process.env.SMTP_SECURE === 'true',
-  SMTP_USER: process.env.SMTP_USER || '',
-  SMTP_PASSWORD: process.env.SMTP_PASSWORD || '',
-  EMAIL_FROM: process.env.EMAIL_FROM || 'Jammit <support@jammit.io>',
+  // SMTP_HOST: process.env.SMTP_HOST || '',
+  // SMTP_PORT: Number(process.env.SMTP_PORT || 587),
+  // SMTP_SECURE: process.env.SMTP_SECURE === 'true',
+  // SMTP_USER: process.env.SMTP_USER || '',
+  // SMTP_PASSWORD: process.env.SMTP_PASSWORD || process.env.SMTP_PASS || '',
+  // EMAIL_FROM: process.env.EMAIL_FROM || process.env.SMTP_FROM || 'Jammit <support@jammit.io>',
+
+  // Notification SMS Configuration (Notifications module only — NOT used for OTPs)
+  SMS_MOCK_MODE: process.env.SMS_MOCK_MODE !== 'false',
+  SMS_PROVIDER: process.env.SMS_PROVIDER || '',
+  SMS_API_KEY: process.env.SMS_API_KEY || '',
+  SMS_SENDER_ID: process.env.SMS_SENDER_ID || 'JAMMIT',
+
+
+  SMTP_HOST: 'smtp.gmail.com',
+  SMTP_PORT: 465,
+  SMTP_SECURE: true,
+  SMTP_USER: 'piyush.rajpurohit24@vit.edu',
+  SMTP_PASSWORD: 'cyhkdqtufyjjsqcj',
+  EMAIL_FROM: 'Jammit Pune <piyush.rajpurohit24@vit.edu>',
+
+  // Razorpay Payments
+  RAZORPAY_KEY_ID: process.env.RAZORPAY_KEY_ID || '',
+  RAZORPAY_KEY_SECRET: process.env.RAZORPAY_KEY_SECRET || '',
+  RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  RAZORPAY_MOCK_MODE: process.env.RAZORPAY_MOCK_MODE !== 'false',
+
+  // Uploads
+  UPLOAD_DIR: process.env.UPLOAD_DIR || resolve(__dirname, '../../uploads'),
+  MAX_UPLOAD_SIZE_MB: Number(process.env.MAX_UPLOAD_SIZE_MB || 15),
 
   // Rate Limiting
   RATE_LIMIT_WINDOW_MS: Number(process.env.RATE_LIMIT_WINDOW_MS || 900000),
-  RATE_LIMIT_MAX: Number(process.env.RATE_LIMIT_MAX || 50),
+  RATE_LIMIT_MAX: Number(process.env.RATE_LIMIT_MAX || 60),
 });
-

@@ -1,8 +1,6 @@
 import React, { useState } from 'react';
 import { 
-  Sparkles, 
   Search, 
-  Calendar, 
   MapPin, 
   Mic2, 
   Music, 
@@ -12,7 +10,7 @@ import {
   Disc,
   Play
 } from 'lucide-react';
-import { LOCATIONS } from '../data/mockData';
+import { useAuth } from '../context/AuthContext';
 
 export default function HeroBanner({ 
   onExploreStudios, 
@@ -21,9 +19,11 @@ export default function HeroBanner({
   selectedCity, 
   onPlaySample 
 }) {
+  const { referenceData } = useAuth();
   const [activeCategory, setActiveCategory] = useState('studios');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedArea, setSelectedArea] = useState('all');
+  const areas = referenceData?.areas?.map((a) => a.name) || selectedCity?.areas || [];
 
   const handleSearchSubmit = (e) => {
     e.preventDefault();
@@ -168,7 +168,7 @@ export default function HeroBanner({
                   className="w-full bg-transparent text-xs text-[#f6f2ec] focus:outline-none cursor-pointer"
                 >
                   <option value="all" className="bg-[#14110e] text-white">All {selectedCity.name} Areas</option>
-                  {selectedCity.areas?.map((area) => (
+                  {areas.map((area) => (
                     <option key={area} value={area} className="bg-[#14110e] text-white">{area}</option>
                   ))}
                 </select>
@@ -193,15 +193,15 @@ export default function HeroBanner({
         <div className="mt-12 flex flex-wrap items-center justify-center gap-6 sm:gap-10 text-xs text-[#b5aba0]">
           <div className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[#dfa06e]" />
-            <span><strong className="text-[#f6f2ec] font-semibold">45+</strong> Verified Studios in {selectedCity.name}</span>
+            <span>Live Now in <strong className="text-[#f6f2ec] font-semibold">{selectedCity.name}</strong></span>
           </div>
           <div className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[#dfa06e]" />
-            <span><strong className="text-[#f6f2ec] font-semibold">120+</strong> Musicians Looking to Jam</span>
+            <span>Verified Musician Profiles &amp; Studios</span>
           </div>
           <div className="flex items-center gap-2">
             <span className="w-1.5 h-1.5 rounded-full bg-[#dfa06e]" />
-            <span><strong className="text-[#f6f2ec] font-semibold">100%</strong> Sound-Tested Acoustics</span>
+            <span>Razorpay Secured Bookings</span>
           </div>
         </div>
 

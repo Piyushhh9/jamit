@@ -1,219 +1,298 @@
-import React, { useState } from 'react';
-import { 
-  CURRENT_USER, 
-  STUDIOS, 
-  BANDS, 
-  JAMS 
-} from '../data/mockData';
-import { 
-  MapPin, 
-  Music, 
-  Calendar, 
-  Clock, 
-  CheckCircle2, 
-  Bookmark, 
-  Sparkles, 
-  SlidersHorizontal,
-  ChevronRight,
-  ShieldCheck,
-  Disc3,
-  Award,
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  MapPin,
+  CheckCircle2,
   LogOut,
-  LogIn
+  LogIn,
+  Shield,
+  Trash2,
+  Star,
+  CreditCard,
+  Clock,
+  Globe,
+  ExternalLink,
 } from 'lucide-react';
-import StudioCard from '../components/StudioCard';
-import BandCard from '../components/BandCard';
 import { useAuth } from '../context/AuthContext';
+import {
+  authApi,
+  studiosApi,
+  jamsApi,
+  tutorsApi,
+  cafesApi,
+  paymentsApi,
+} from '../services/apiClient';
+import AvatarDisplay from '../components/AvatarDisplay';
+import ProfileCompletionView from './ProfileCompletionView';
+import RazorpayCheckoutModal from '../components/RazorpayCheckoutModal';
+import ReviewModal from '../components/ReviewModal';
 
-export default function ProfileView({ 
-  onSelectStudio, 
-  onSelectBand, 
-  onSelectJam,
-  onPlaySample,
-  onNavigate 
-}) {
-  const { user: authUser, logout, isAuthenticated } = useAuth();
-  const [activeTab, setActiveTab] = useState('bookings');
-  
-  const user = authUser ? {
-    ...CURRENT_USER,
-    name: authUser.fullName,
-    handle: authUser.email || authUser.mobile || '@musician',
-    avatar: authUser.avatarUrl || CURRENT_USER.avatar,
-    bio: authUser.bio || CURRENT_USER.bio,
-    role: `Musician • ${authUser.primaryInstrument || 'Jammer'}`,
-  } : CURRENT_USER;
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-  const savedStudioObjects = STUDIOS.filter(s => user.savedStudios.includes(s.id));
-  const favoriteBandObjects = BANDS.filter(b => user.favoriteBands.includes(b.id));
+export default function ProfileView({ onSelectJam, onNavigate }) {
+  const { user, profile, isAuthenticated, logout, refreshProfile, refreshNotifications } = useAuth();
+  const [activeTab, setActiveTab] = useState('overview');
+
+  const [studioBookings, setStudioBookings] = useState([]);
+  const [managedStudios, setManagedStudios] = useState([]);
+  const [myJams, setMyJams] = useState([]);
+  const [tutorBookings, setTutorBookings] = useState([]);
+  const [cafeBookings, setCafeBookings] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [sessions, setSessions] = useState([]);
+  const [deactivatePass, setDeactivatePass] = useState('');
+  const [statusMsg, setStatusMsg] = useState(null);
+
+  const [checkoutTarget, setCheckoutTarget] = useState(null);
+  const [reviewTarget, setReviewTarget] = useState(null);
+
+  const loadHubData = useCallback(async () => {
+    if (!isAuthenticated) return;
+    try {
+      const [sb, ms, mj, tb, cb, py, ss] = await Promise.all([
+        studiosApi.myBookings(),
+        studiosApi.myManaged(),
+        jamsApi.myJams(),
+        tutorsApi.myBookings(),
+        cafesApi.myBookings(),
+        paymentsApi.myPayments(),
+        authApi.listSessions(),
+      ]);
+      setStudioBookings(sb.data?.bookings || []);
+      setManagedStudios(ms.data?.studios || []);
+      setMyJams(mj.data?.jams || []);
+      setTutorBookings(tb.data?.bookings || []);
+      setCafeBookings(cb.data?.bookings || []);
+      setPayments(py.data?.payments || []);
+      setSessions(ss.data?.sessions || []);
+    } catch {
+      // ignore
+    }
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    loadHubData();
+  }, [loadHubData]);
+
+  if (!isAuthenticated) {
+    return (
+      <div className="pt-36 pb-20 max-w-md mx-auto px-4 text-center space-y-4">
+        <h2 className="text-2xl font-extrabold text-[#f6f2ec]">Sign in to access your Musician Hub</h2>
+        <p className="text-xs text-[#b5aba0]">
+          Manage your profile, Pune area preferences, jam applications, studio &amp; tutor bookings, payments, and reviews.
+        </p>
+        <button
+          onClick={() => onNavigate?.('login')}
+          className="px-6 py-3 rounded-full bg-gradient-to-r from-[#e8b082] to-[#dfa06e] text-[#090807] font-bold text-xs inline-flex items-center gap-2 cursor-pointer"
+        >
+          <LogIn className="w-4 h-4" />
+          <span>Sign In / Register</span>
+        </button>
+      </div>
+    );
+  }
+
+  const handleAction = async (fn, msg) => {
+    try {
+      await fn();
+      setStatusMsg(msg);
+      await Promise.all([loadHubData(), refreshProfile(), refreshNotifications()]);
+    } catch (err) {
+      setStatusMsg(err.message);
+    }
+  };
 
   return (
     <div className="pt-28 pb-20 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-left">
-      
-      {/* Profile Header Card */}
+      {/* Profile Header */}
       <div className="relative rounded-3xl overflow-hidden glass-card border border-white/10 shadow-2xl mb-10">
-        
-        {/* Cover Banner */}
-        <div className="h-44 sm:h-56 w-full relative bg-[#1b1612]">
-          <img
-            src={user.cover}
-            alt="Profile Cover"
-            className="w-full h-full object-cover brightness-50"
-          />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#14110e] via-transparent to-transparent" />
-        </div>
-
-        {/* Profile Info Row */}
-        <div className="px-6 sm:px-8 pb-8 pt-0 relative">
-          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 -mt-16 sm:-mt-20">
-            
-            {/* Avatar & Basics */}
+        <div className="h-36 sm:h-44 w-full bg-gradient-to-r from-[#221811] via-[#342419] to-[#14110e]" />
+        <div className="px-6 sm:px-8 pb-8 relative">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 -mt-14">
             <div className="flex items-end gap-5">
-              <div className="relative w-28 h-28 sm:w-32 sm:h-32 rounded-3xl overflow-hidden ring-4 ring-[#14110e] shadow-2xl shrink-0 bg-[#090807]">
-                <img
-                  src={user.avatar}
-                  alt={user.name}
-                  className="w-full h-full object-cover"
-                />
-                <span className="absolute bottom-2 right-2 w-4 h-4 bg-emerald-500 rounded-full ring-2 ring-[#090807]" />
-              </div>
-
+              <AvatarDisplay
+                photoUrl={profile?.profilePhotoUrl || user?.avatarUrl}
+                avatarStyle={profile?.avatarStyle || 'masculine'}
+                name={user?.fullName}
+                size="xl"
+                className="ring-4 ring-[#14110e] shadow-2xl"
+              />
               <div className="space-y-1 mb-1">
-                <div className="flex items-center gap-2">
-                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#f6f2ec]">
-                    {user.name}
-                  </h1>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="text-2xl sm:text-3xl font-extrabold text-[#f6f2ec]">{profile?.fullName || user?.fullName}</h1>
                   <span className="text-xs font-semibold text-[#dfa06e] bg-[#dfa06e]/15 px-2.5 py-0.5 rounded-full border border-[#dfa06e]/30 flex items-center gap-1">
                     <CheckCircle2 className="w-3 h-3" />
                     <span>Verified Musician</span>
                   </span>
                 </div>
                 <p className="text-xs sm:text-sm text-[#b5aba0]">
-                  {user.role} • <span className="text-[#dfa06e]">{user.handle}</span>
+                  @{user?.username} • {profile?.skillLevel || 'Intermediate'} •{' '}
+                  <span className="text-[#dfa06e]">{profile?.overallExperienceYears || 0} yrs exp</span>
                 </p>
-                <div className="flex items-center gap-1.5 text-xs text-[#787067]">
-                  <MapPin className="w-3.5 h-3.5 text-[#dfa06e]" />
-                  <span>{user.location}</span>
+                <div className="flex flex-wrap items-center gap-3 text-xs text-[#b5aba0]">
+                  <span className="flex items-center gap-1.5">
+                    <MapPin className="w-3.5 h-3.5 text-[#dfa06e]" />
+                    <span>
+                      Area: <strong className="text-[#f6f2ec]">{profile?.preferredArea || 'Not selected yet'}</strong> • {profile?.cityName || 'Pune'}
+                    </span>
+                  </span>
+                  {profile?.preferredJamTimings && (
+                    <span className="flex items-center gap-1 text-[#787067]">
+                      <Clock className="w-3.5 h-3.5 text-[#dfa06e]" />
+                      <span>{profile.preferredJamTimings}</span>
+                    </span>
+                  )}
                 </div>
               </div>
             </div>
 
-            {/* Quick Action */}
-            <div className="flex items-center gap-3 self-start sm:self-auto">
-              <button className="px-5 py-2.5 rounded-full bg-[#dfa06e] text-[#090807] font-bold text-xs hover:bg-[#e8b082] transition-colors cursor-pointer shadow-md">
-                Edit Musician Bio
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={() => setActiveTab('settings')}
+                className="px-5 py-2.5 rounded-full bg-[#dfa06e] text-[#090807] font-bold text-xs cursor-pointer"
+              >
+                Edit Profile &amp; Area
               </button>
-              {isAuthenticated ? (
-                <button
-                  onClick={() => {
-                    logout();
-                    if (onNavigate) onNavigate('home');
-                  }}
-                  className="px-4 py-2.5 rounded-full bg-[#1b1612] hover:bg-red-950/20 text-red-400 border border-red-500/20 font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>Sign Out</span>
-                </button>
-              ) : (
-                <button
-                  onClick={() => onNavigate && onNavigate('login')}
-                  className="px-4 py-2.5 rounded-full bg-[#1b1612] hover:bg-[#261f19] text-[#dfa06e] border border-[#dfa06e]/30 font-semibold text-xs transition-colors cursor-pointer flex items-center gap-1.5"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  <span>Sign In</span>
-                </button>
-              )}
+              <button
+                onClick={() => {
+                  logout();
+                  onNavigate?.('home');
+                }}
+                className="px-4 py-2.5 rounded-full bg-[#1b1612] text-red-400 border border-red-500/20 font-semibold text-xs flex items-center gap-1.5 cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>Sign Out</span>
+              </button>
             </div>
-
           </div>
 
-          {/* Musician Bio & Gear Grid */}
+          {/* Bio, Specializations, Area & Stats */}
           <div className="mt-8 grid grid-cols-1 md:grid-cols-12 gap-6 pt-6 border-t border-white/5">
             <div className="md:col-span-8 space-y-4">
-              <div>
-                <span className="text-[10px] uppercase font-bold tracking-wider text-[#787067] block mb-1">
-                  About Piyush
-                </span>
-                <p className="text-xs sm:text-sm text-[#b5aba0] leading-relaxed">
-                  {user.bio}
-                </p>
-              </div>
+              {!profile?.preferredArea && (
+                <div className="p-3 rounded-2xl bg-[#dfa06e]/10 border border-[#dfa06e]/30 flex items-center justify-between gap-3 text-xs">
+                  <span className="text-[#e8b082]">
+                    Your Pune area is not set yet. Select your preferred area so nearby jams can match you.
+                  </span>
+                  <button
+                    onClick={() => setActiveTab('settings')}
+                    className="px-3 py-1 rounded-full bg-[#dfa06e] text-[#090807] font-bold shrink-0 cursor-pointer"
+                  >
+                    Set Area
+                  </button>
+                </div>
+              )}
 
-              {/* Primary Instrument & Gear */}
+              <p className="text-xs sm:text-sm text-[#b5aba0] leading-relaxed">
+                {profile?.bio || 'Complete your musician bio in Profile Settings.'}
+              </p>
+
               <div>
                 <span className="text-[10px] uppercase font-bold tracking-wider text-[#787067] block mb-2">
-                  Primary Instrument & Pedals
+                  Specializations &amp; Experience
                 </span>
                 <div className="flex flex-wrap gap-2">
-                  {user.gear.map((g, idx) => (
-                    <span key={idx} className="text-xs bg-[#1b1612] border border-white/10 px-3 py-1 rounded-xl text-[#f6f2ec]">
-                      {g}
+                  {profile?.specializations?.length > 0 ? (
+                    profile.specializations.map((s) => (
+                      <span key={s.id} className="text-xs bg-[#1b1612] border border-white/10 px-3 py-1 rounded-xl text-[#f6f2ec]">
+                        {s.icon} {s.instrumentName}: <strong className="text-[#dfa06e]">{s.experienceYears} yrs</strong> ({s.skillLevel})
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-xs text-[#787067]">No instruments added yet.</span>
+                  )}
+                </div>
+              </div>
+
+              {profile?.genres?.length > 0 && (
+                <div className="flex flex-wrap gap-2">
+                  {profile.genres.map((g) => (
+                    <span key={g.id} className="text-xs bg-[#342419] border border-[#dfa06e]/30 px-3 py-1 rounded-full text-[#dfa06e] font-medium">
+                      {g.name}
                     </span>
                   ))}
                 </div>
-              </div>
+              )}
 
-              {/* Genres */}
-              <div>
-                <span className="text-[10px] uppercase font-bold tracking-wider text-[#787067] block mb-2">
-                  Preferred Genres
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {user.genres.map((genre, idx) => (
-                    <span key={idx} className="text-xs bg-[#342419] border border-[#dfa06e]/30 px-3 py-1 rounded-full text-[#dfa06e] font-medium">
-                      {genre}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2">
+                {profile?.availability?.length > 0 && (
+                  <div className="p-3 rounded-2xl bg-[#14110e] border border-white/5 space-y-1">
+                    <span className="text-[10px] uppercase font-bold text-[#787067] block">Availability</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {profile.availability.map((a) => (
+                        <span key={a.id} className="px-2 py-0.5 rounded-lg bg-[#1b1612] text-[#f6f2ec]">
+                          {WEEKDAYS[a.weekday]} {a.startTime}–{a.endTime}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
-            {/* Musician Stats Sidebar */}
-            <div className="md:col-span-4 bg-[#1b1612] p-5 rounded-2xl border border-white/5 space-y-3">
-              <span className="text-[10px] uppercase font-bold tracking-wider text-[#dfa06e] block">
-                Session Stats
-              </span>
-              <div className="grid grid-cols-2 gap-3 text-center">
-                <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
-                  <span className="text-xl font-extrabold text-[#f6f2ec] block">{user.stats.jamsAttended}</span>
-                  <span className="text-[10px] text-[#787067]">Jams Played</span>
-                </div>
-                <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
-                  <span className="text-xl font-extrabold text-[#dfa06e] block">{user.stats.hoursJamming}h</span>
-                  <span className="text-[10px] text-[#787067]">Studio Hours</span>
-                </div>
-                <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
-                  <span className="text-xl font-extrabold text-[#f6f2ec] block">{user.stats.collaborators}</span>
-                  <span className="text-[10px] text-[#787067]">Collaborators</span>
-                </div>
-                <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
-                  <span className="text-xl font-extrabold text-emerald-400 block">4.9★</span>
-                  <span className="text-[10px] text-[#787067]">Jammer Score</span>
-                </div>
+                {profile?.socialLinks?.length > 0 && (
+                  <div className="p-3 rounded-2xl bg-[#14110e] border border-white/5 space-y-1">
+                    <span className="text-[10px] uppercase font-bold text-[#787067] block">Social &amp; Performance Links</span>
+                    <div className="flex flex-wrap gap-2">
+                      {profile.socialLinks.map((l) => (
+                        <a
+                          key={l.id}
+                          href={l.profileUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 text-[#dfa06e] hover:underline"
+                        >
+                          <Globe className="w-3 h-3" />
+                          <span>{l.platform}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
+            <div className="md:col-span-4 bg-[#1b1612] p-5 rounded-2xl border border-white/5 grid grid-cols-2 gap-3 text-center self-start">
+              <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
+                <span className="text-xl font-extrabold text-[#f6f2ec] block">{profile?.completedJamsCount || 0}</span>
+                <span className="text-[10px] text-[#787067]">Completed Jams</span>
+              </div>
+              <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
+                <span className="text-xl font-extrabold text-emerald-400 block">{profile?.averageRating || 0}★</span>
+                <span className="text-[10px] text-[#787067]">{profile?.reviewCount || 0} Reviews</span>
+              </div>
+              <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
+                <span className="text-xl font-extrabold text-[#dfa06e] block">{myJams.length}</span>
+                <span className="text-[10px] text-[#787067]">My Jams</span>
+              </div>
+              <div className="p-3 bg-[#14110e] rounded-xl border border-white/5">
+                <span className="text-xl font-extrabold text-[#f6f2ec] block">{profile?.completion?.percentage ?? 0}%</span>
+                <span className="text-[10px] text-[#787067]">Profile Complete</span>
+              </div>
+            </div>
           </div>
-
         </div>
       </div>
 
-      {/* Profile Section Tabs */}
+      {statusMsg && (
+        <div className="mb-6 p-3.5 rounded-2xl bg-[#1b1612] border border-[#dfa06e]/30 text-xs text-[#f6f2ec]">
+          {statusMsg}
+        </div>
+      )}
+
+      {/* Tabs */}
       <div className="flex items-center gap-2 overflow-x-auto pb-4 mb-8 border-b border-white/10 no-scrollbar">
         {[
-          { id: 'bookings', label: `Upcoming Bookings (${user.upcomingBookings.length})` },
-          { id: 'jams', label: `My Jams (${user.myJams.length})` },
-          { id: 'saved', label: `Saved Studios (${savedStudioObjects.length})` },
-          { id: 'learning', label: `Learning Sessions (${user.learningSessions.length})` },
-          { id: 'bands', label: `Favorite Bands (${favoriteBandObjects.length})` },
+          { id: 'overview', label: `Bookings (${studioBookings.length + tutorBookings.length + cafeBookings.length})` },
+          { id: 'jams', label: `My Jams (${myJams.length})` },
+          { id: 'payments', label: `Payments (${payments.length})` },
+          { id: 'studio-admin', label: `Studio Manager (${managedStudios.length})` },
+          { id: 'reviews', label: `Reviews (${profile?.reviewsReceived?.length || 0})` },
+          { id: 'settings', label: 'Profile & Security Settings' },
         ].map((tab) => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`px-4 py-2 rounded-full text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
-              activeTab === tab.id
-                ? 'bg-[#dfa06e] text-[#090807] font-bold shadow-md shadow-[#dfa06e]/20'
-                : 'text-[#b5aba0] hover:text-white hover:bg-white/5'
+            className={`px-4 py-2 rounded-full text-xs font-medium whitespace-nowrap cursor-pointer ${
+              activeTab === tab.id ? 'bg-[#dfa06e] text-[#090807] font-bold' : 'text-[#b5aba0] hover:text-white hover:bg-white/5'
             }`}
           >
             {tab.label}
@@ -221,108 +300,350 @@ export default function ProfileView({
         ))}
       </div>
 
-      {/* Tab 1: Upcoming Bookings */}
-      {activeTab === 'bookings' && (
-        <div className="space-y-4">
-          {user.upcomingBookings.map((bk) => (
-            <div key={bk.id} className="p-5 rounded-3xl glass-card border border-white/8 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div className="flex items-center gap-4">
-                <img src={bk.image} alt={bk.title} className="w-16 h-16 rounded-2xl object-cover" />
+      {activeTab === 'overview' && (
+        <div className="space-y-6">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-[#dfa06e]">Studio Bookings</h3>
+          {studioBookings.length === 0 ? (
+            <p className="text-xs text-[#787067]">No studio bookings yet.</p>
+          ) : (
+            studioBookings.map((b) => (
+              <div key={b.id} className="p-4 rounded-2xl glass-card border border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs">
                 <div>
-                  <span className="text-[10px] uppercase font-bold text-[#dfa06e] bg-[#dfa06e]/10 px-2 py-0.5 rounded-full">
-                    {bk.type}
+                  <h4 className="text-sm font-bold text-[#f6f2ec]">{b.studioName}</h4>
+                  <p className="text-[#b5aba0]">{b.bookingDate} • {b.startTime} - {b.endTime} • ₹{b.totalAmount}</p>
+                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-white/5 text-[#dfa06e] uppercase text-[10px]">
+                    {b.bookingStatus}
                   </span>
-                  <h3 className="text-base font-bold text-[#f6f2ec] mt-1">{bk.title}</h3>
-                  <p className="text-xs text-[#b5aba0]">{bk.date} • {bk.location}</p>
+                </div>
+                <div className="flex gap-2">
+                  {b.bookingStatus === 'pending_payment' && (
+                    <button
+                      onClick={() => setCheckoutTarget({ purposeType: 'studio_booking', purposeId: b.id })}
+                      className="px-3.5 py-2 rounded-full bg-[#dfa06e] text-[#090807] font-bold cursor-pointer"
+                    >
+                      Pay Now
+                    </button>
+                  )}
+                  {['pending_payment', 'confirmed'].includes(b.bookingStatus) && (
+                    <button
+                      onClick={() => handleAction(() => studiosApi.cancelBooking(b.id, 'User cancelled'), 'Studio booking cancelled')}
+                      className="px-3.5 py-2 rounded-full bg-red-950/30 text-red-300 border border-red-500/20 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {b.bookingStatus === 'completed' && (
+                    <button
+                      onClick={() =>
+                        setReviewTarget({
+                          targetType: 'studio',
+                          targetId: b.studioId,
+                          targetName: b.studioName,
+                          interactionType: 'studio_booking',
+                          interactionId: b.id,
+                        })
+                      }
+                      className="px-3.5 py-2 rounded-full bg-white/10 text-white cursor-pointer flex items-center gap-1"
+                    >
+                      <Star className="w-3 h-3 text-[#dfa06e]" /> Review
+                    </button>
+                  )}
                 </div>
               </div>
+            ))
+          )}
 
-              <div className="flex items-center justify-between sm:justify-end gap-4 pt-3 sm:pt-0 border-t sm:border-t-0 border-white/5">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-[#dfa06e] pt-4">Tutor Lessons</h3>
+          {tutorBookings.length === 0 ? (
+            <p className="text-xs text-[#787067]">No tutor lessons booked yet.</p>
+          ) : (
+            tutorBookings.map((b) => (
+              <div key={b.id} className="p-4 rounded-2xl glass-card border border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs">
                 <div>
-                  <span className="text-xs text-[#787067] block sm:text-right">Pass Status</span>
-                  <span className="text-xs font-semibold text-emerald-400 bg-emerald-500/10 px-2.5 py-0.5 rounded-full border border-emerald-500/20">
-                    {bk.status}
+                  <h4 className="text-sm font-bold text-[#f6f2ec]">Lesson with {b.tutorName}</h4>
+                  <p className="text-[#b5aba0]">{b.bookingDate} • {b.startTime} - {b.endTime} • ₹{b.amount}</p>
+                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-white/5 text-[#dfa06e] uppercase text-[10px]">
+                    {b.bookingStatus}
                   </span>
                 </div>
-                <button className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-xs font-medium text-white transition-colors cursor-pointer">
-                  View Access Pass
-                </button>
+                <div className="flex gap-2">
+                  {b.bookingStatus === 'pending_payment' && (
+                    <button
+                      onClick={() => setCheckoutTarget({ purposeType: 'tutor_booking', purposeId: b.id })}
+                      className="px-3.5 py-2 rounded-full bg-[#dfa06e] text-[#090807] font-bold cursor-pointer"
+                    >
+                      Pay Now
+                    </button>
+                  )}
+                  {['pending_payment', 'confirmed', 'rescheduled'].includes(b.bookingStatus) && (
+                    <button
+                      onClick={() => handleAction(() => tutorsApi.cancelBooking(b.id), 'Lesson cancelled')}
+                      className="px-3.5 py-2 rounded-full bg-red-950/30 text-red-300 border border-red-500/20 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                  {b.bookingStatus === 'completed' && (
+                    <button
+                      onClick={() =>
+                        setReviewTarget({
+                          targetType: 'tutor',
+                          targetId: b.tutorProfileId,
+                          targetName: b.tutorName,
+                          interactionType: 'tutor_booking',
+                          interactionId: b.id,
+                        })
+                      }
+                      className="px-3.5 py-2 rounded-full bg-white/10 text-white cursor-pointer"
+                    >
+                      Leave Review
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
+
+          <h3 className="text-sm font-bold uppercase tracking-wider text-[#dfa06e] pt-4">Café Gig Table Reservations</h3>
+          {cafeBookings.length === 0 ? (
+            <p className="text-xs text-[#787067]">No café table reservations yet.</p>
+          ) : (
+            cafeBookings.map((b) => (
+              <div key={b.id} className="p-4 rounded-2xl glass-card border border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs">
+                <div>
+                  <h4 className="text-sm font-bold text-[#f6f2ec]">{b.eventName} @ {b.cafeName}</h4>
+                  <p className="text-[#b5aba0]">{b.bookingDate} • {b.tableName} ({b.guestCount} guests) • ₹{b.totalAmount}</p>
+                  <span className="inline-block mt-1 px-2 py-0.5 rounded-full bg-white/5 text-[#dfa06e] uppercase text-[10px]">
+                    {b.bookingStatus}
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  {b.bookingStatus === 'pending_payment' && (
+                    <button
+                      onClick={() => setCheckoutTarget({ purposeType: 'cafe_table_booking', purposeId: b.id })}
+                      className="px-3.5 py-2 rounded-full bg-[#dfa06e] text-[#090807] font-bold cursor-pointer"
+                    >
+                      Pay Cover
+                    </button>
+                  )}
+                  {['pending_payment', 'confirmed'].includes(b.bookingStatus) && (
+                    <button
+                      onClick={() => handleAction(() => cafesApi.cancelBooking(b.id), 'Table reservation cancelled')}
+                      className="px-3.5 py-2 rounded-full bg-red-950/30 text-red-300 border border-red-500/20 cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
         </div>
       )}
 
-      {/* Tab 2: My Jams */}
       {activeTab === 'jams' && (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          {user.myJams.map((mj) => (
-            <div key={mj.id} className="p-5 rounded-3xl glass-card border border-white/8 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-2xl">{mj.icon}</span>
-                <span className="text-[10px] font-bold text-[#dfa06e] bg-[#dfa06e]/15 px-2.5 py-0.5 rounded-full">
-                  {mj.status}
-                </span>
+          {myJams.length === 0 ? (
+            <p className="text-xs text-[#787067]">No jams hosted or joined yet.</p>
+          ) : (
+            myJams.map((j) => (
+              <div key={j.id} className="p-5 rounded-3xl glass-card border border-white/10 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-bold text-[#dfa06e]">{j.roleLabel}</span>
+                  <span className="px-2.5 py-0.5 rounded-full bg-white/5 uppercase text-[10px]">{j.jamStatus}</span>
+                </div>
+                <h4 className="text-base font-bold text-[#f6f2ec]">{j.title}</h4>
+                <p className="text-[#b5aba0]">{j.scheduledDate} • {j.startTime} • {j.venueName}</p>
+                <button
+                  onClick={() => onSelectJam?.({ id: j.id })}
+                  className="w-full py-2 mt-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold cursor-pointer"
+                >
+                  Manage / View Jam Details
+                </button>
               </div>
-              <div>
-                <h3 className="text-base font-bold text-[#f6f2ec]">{mj.title}</h3>
-                <p className="text-xs text-[#b5aba0] mt-1">Role: <strong className="text-[#dfa06e]">{mj.role}</strong></p>
-                <p className="text-xs text-[#787067] mt-0.5">{mj.date} • {mj.location}</p>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'payments' && (
+        <div className="space-y-3">
+          {payments.length === 0 ? (
+            <p className="text-xs text-[#787067]">No payment transactions recorded yet.</p>
+          ) : (
+            payments.map((p) => (
+              <div key={p.id} className="p-4 rounded-2xl glass-card border border-white/10 flex flex-wrap items-center justify-between gap-4 text-xs">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <CreditCard className="w-4 h-4 text-[#dfa06e]" />
+                    <span className="font-bold text-[#f6f2ec] uppercase">{p.purposeType.replace(/_/g, ' ')}</span>
+                    <span className="px-2 py-0.5 rounded-full bg-white/5 text-[#dfa06e] uppercase text-[10px]">{p.paymentStatus}</span>
+                  </div>
+                  <p className="text-[#787067] font-mono">Order: {p.orderId} {p.paymentId ? `• Pay: ${p.paymentId}` : ''}</p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <span className="text-base font-extrabold text-[#dfa06e]">₹{p.amount}</span>
+                  {p.paymentStatus === 'paid' && (
+                    <button
+                      onClick={() => handleAction(() => paymentsApi.refund(p.id, 'User requested refund'), 'Refund processed')}
+                      className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs cursor-pointer"
+                    >
+                      Request Refund
+                    </button>
+                  )}
+                </div>
               </div>
-              <button className="w-full py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-[#f6f2ec] font-medium border border-white/10 transition-colors cursor-pointer">
-                Open Session Chat & Setlist
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'studio-admin' && (
+        <div className="space-y-4">
+          {managedStudios.length === 0 ? (
+            <p className="text-xs text-[#787067]">You do not manage any Pune studios yet. List one from the Studios tab.</p>
+          ) : (
+            managedStudios.map((st) => (
+              <div key={st.id} className="p-5 rounded-3xl glass-card border border-white/10 space-y-3 text-xs">
+                <div className="flex justify-between items-center">
+                  <div>
+                    <h4 className="text-base font-bold text-[#f6f2ec]">{st.name}</h4>
+                    <p className="text-[#787067]">{st.address} • ★ {st.rating}</p>
+                  </div>
+                </div>
+                <div className="space-y-2">
+                  <span className="text-[11px] font-bold uppercase text-[#dfa06e] block">Incoming Bookings ({st.bookings?.length || 0})</span>
+                  {st.bookings?.map((bk) => (
+                    <div key={bk.id} className="p-3 rounded-xl bg-[#14110e] flex items-center justify-between">
+                      <span>{bk.customerName} (@{bk.customerUsername}) • {bk.bookingDate} {bk.startTime}-{bk.endTime} • ₹{bk.totalAmount} ({bk.bookingStatus})</span>
+                      {bk.bookingStatus === 'confirmed' && (
+                        <button
+                          onClick={() => handleAction(() => studiosApi.completeBooking(bk.id), 'Studio booking marked completed')}
+                          className="px-3 py-1 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold cursor-pointer"
+                        >
+                          Mark Completed
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'reviews' && (
+        <div className="space-y-3">
+          {!profile?.reviewsReceived?.length ? (
+            <p className="text-xs text-[#787067]">No verified reviews received yet.</p>
+          ) : (
+            profile.reviewsReceived.map((r) => (
+              <div key={r.id} className="p-4 rounded-2xl glass-card border border-white/10 text-xs">
+                <div className="flex justify-between">
+                  <span className="font-bold text-[#f6f2ec]">{r.reviewerName} (@{r.reviewerUsername})</span>
+                  <span className="text-[#dfa06e] font-bold">★ {r.rating}</span>
+                </div>
+                <p className="text-[#b5aba0] mt-1">{r.reviewText}</p>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="space-y-8">
+          <ProfileCompletionView isSettingsMode />
+
+          <div className="p-6 rounded-3xl glass-card border border-white/10 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Shield className="w-4 h-4 text-[#dfa06e]" />
+                <h3 className="text-base font-bold text-[#f6f2ec]">Active Sessions</h3>
+              </div>
+              <button
+                onClick={() => handleAction(() => authApi.logoutAll(), 'All sessions revoked')}
+                className="text-xs text-red-400 hover:underline cursor-pointer"
+              >
+                Sign out all devices
               </button>
             </div>
-          ))}
-        </div>
-      )}
-
-      {/* Tab 3: Saved Studios */}
-      {activeTab === 'saved' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {savedStudioObjects.map((studio) => (
-            <StudioCard
-              key={studio.id}
-              studio={studio}
-              onSelect={onSelectStudio}
-              onPlaySample={onPlaySample}
-            />
-          ))}
-        </div>
-      )}
-
-      {/* Tab 4: Learning Sessions */}
-      {activeTab === 'learning' && (
-        <div className="space-y-4">
-          {user.learningSessions.map((ls) => (
-            <div key={ls.id} className="p-5 rounded-3xl glass-card border border-white/8 flex items-center justify-between">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-[#dfa06e]">Master Mentorship</span>
-                <h3 className="text-base font-bold text-[#f6f2ec] mt-0.5">{ls.subject}</h3>
-                <p className="text-xs text-[#b5aba0]">Instructor: <strong className="text-white">{ls.tutor}</strong> • {ls.date}</p>
-              </div>
-              <span className="text-xs text-emerald-400 bg-emerald-500/10 px-3 py-1 rounded-full border border-emerald-500/20 font-medium">
-                {ls.status}
-              </span>
+            <div className="space-y-2 text-xs">
+              {sessions.map((s) => (
+                <div key={s.id} className="p-3 rounded-xl bg-[#14110e] border border-white/5 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="font-semibold text-[#f6f2ec] truncate">
+                      {s.deviceInfo || 'Browser Session'} {s.isCurrent && <span className="text-[#dfa06e]">(Current)</span>}
+                    </div>
+                    <div className="text-[11px] text-[#787067]">IP: {s.ipAddress || 'local'} • Last used: {new Date(s.lastUsedAt).toLocaleString()}</div>
+                  </div>
+                  {!s.isCurrent && (
+                    <button
+                      onClick={() => handleAction(() => authApi.revokeSession(s.id), 'Session revoked')}
+                      className="text-red-400 p-1.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
-          ))}
+          </div>
+
+          <div className="p-6 rounded-3xl glass-card border border-red-500/20 space-y-3 text-xs">
+            <h3 className="text-base font-bold text-red-300">Deactivate Account</h3>
+            <p className="text-[#b5aba0]">Deactivating hides your profile and revokes active sessions. You can reactivate anytime by signing in.</p>
+            <div className="flex gap-2 max-w-md">
+              <input
+                type="password"
+                value={deactivatePass}
+                onChange={(e) => setDeactivatePass(e.target.value)}
+                placeholder="Confirm password"
+                className="flex-1 bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-[#f6f2ec]"
+              />
+              <button
+                onClick={() =>
+                  handleAction(async () => {
+                    await authApi.deactivate({ password: deactivatePass });
+                    await logout();
+                    onNavigate?.('home');
+                  }, 'Account deactivated')
+                }
+                className="px-4 py-2 rounded-xl bg-red-500/20 text-red-300 border border-red-500/30 font-semibold cursor-pointer"
+              >
+                Deactivate
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      {/* Tab 5: Favorite Bands */}
-      {activeTab === 'bands' && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-          {favoriteBandObjects.map((band) => (
-            <BandCard
-              key={band.id}
-              band={band}
-              onSelect={onSelectBand}
-              onPlaySample={onPlaySample}
-            />
-          ))}
-        </div>
+      {checkoutTarget && (
+        <RazorpayCheckoutModal
+          isOpen={Boolean(checkoutTarget)}
+          purposeType={checkoutTarget.purposeType}
+          purposeId={checkoutTarget.purposeId}
+          user={user}
+          onClose={() => setCheckoutTarget(null)}
+          onSuccess={async () => {
+            setCheckoutTarget(null);
+            await loadHubData();
+            await refreshNotifications();
+          }}
+        />
       )}
 
+      {reviewTarget && (
+        <ReviewModal
+          isOpen={Boolean(reviewTarget)}
+          {...reviewTarget}
+          onClose={() => setReviewTarget(null)}
+          onSuccess={async () => {
+            setStatusMsg('Thank you! Your verified review has been published.');
+            await loadHubData();
+          }}
+        />
+      )}
     </div>
   );
 }

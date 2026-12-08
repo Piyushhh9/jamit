@@ -1,10 +1,14 @@
 import { env } from '../config/env.js';
+import { withTransaction } from '../config/database.js';
 import { ApiError } from '../utils/apiError.js';
 import { userModel } from '../models/userModel.js';
 import { otpModel } from '../models/otpModel.js';
 import { sessionModel } from '../models/sessionModel.js';
+import { pendingRegistrationModel } from '../models/pendingRegistrationModel.js';
+import { referenceModel } from '../models/referenceModel.js';
 import { otpService } from '../services/otpService.js';
-import { deliveryService } from '../services/deliveryService.js';
+import { emailOtpService, OTP_PURPOSES } from '../services/emailOtpService.js';
+import { notificationService } from '../services/notificationService.js';
 
 const cookieOptions = () => ({
   httpOnly: true,
@@ -21,182 +25,199 @@ const clearCookieOptions = () => ({
   path: '/',
 });
 
+function sanitizeUsername(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^@/, '');
+}
+
+function generateFallbackUsername(fullName) {
+  const slug = String(fullName || 'musician')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 16) || 'musician';
+  const suffix = Math.floor(1000 + Math.random() * 9000);
+  return `${slug}_${suffix}`;
+}
+
 export const authController = {
   // --------------------------------------------------------------------------
-  // 1. Password Registration
+  // 0. Check Username / Email / Mobile Availability
+  // --------------------------------------------------------------------------
+  async checkAvailability(req, res, next) {
+    try {
+      const { username, email, mobile } = req.query;
+      const result = {};
+
+      if (username) {
+        const clean = sanitizeUsername(username);
+        const validFormat = /^[a-z0-9_]{3,30}$/.test(clean);
+        const existing = validFormat ? await userModel.findByUsername(clean, { includeInactive: true }) : null;
+        result.username = { validFormat, available: validFormat && !existing };
+      }
+      if (email) {
+        const existing = await userModel.findByEmail(String(email));
+        result.email = { available: !existing };
+      }
+      if (mobile) {
+        const normalized = otpService.normalizeIdentifier(String(mobile));
+        const existing = await userModel.findByMobile(normalized.value);
+        result.mobile = { available: !existing };
+      }
+
+      return res.json({ success: true, data: result });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  // --------------------------------------------------------------------------
+  // 1. Registration (Stores ONLY in pending_registrations until Email OTP verified)
   // --------------------------------------------------------------------------
   async register(req, res, next) {
     try {
-      const { fullName, email, mobile, password, confirmPassword, requireOtp = true } = req.body;
+      const {
+        fullName,
+        username,
+        email,
+        mobile,
+        password,
+        confirmPassword,
+        dateOfBirth,
+        gender,
+        cityId,
+        citySlug,
+        city,
+        avatarStyle = 'masculine',
+        profilePhotoUrl,
+      } = req.body;
 
       if (!fullName || fullName.trim().length < 2) {
         throw new ApiError(400, 'Full name must be at least 2 characters', 'VALIDATION_ERROR');
       }
 
-      if (!email && !mobile) {
-        throw new ApiError(400, 'Please provide either an email address or mobile number', 'VALIDATION_ERROR');
+      const hasExplicitUsername = username !== undefined && String(username).trim() !== '';
+      const cleanUsername = hasExplicitUsername
+        ? sanitizeUsername(username)
+        : generateFallbackUsername(fullName);
+
+      if (hasExplicitUsername && !/^[a-z0-9_]{3,30}$/.test(cleanUsername)) {
+        throw new ApiError(
+          400,
+          'Username must be 3–30 characters using lowercase letters, numbers, or underscores',
+          'VALIDATION_ERROR'
+        );
       }
 
-      if (password && password.length < 8) {
+      if (!email || !String(email).trim()) {
+        throw new ApiError(400, 'A valid email address is required for registration verification', 'EMAIL_REQUIRED');
+      }
+
+      const normalizedEmail = otpService.normalizeEmail(email);
+
+      if (hasExplicitUsername && (!mobile || !String(mobile).trim())) {
+        throw new ApiError(400, 'Mobile contact number is required', 'VALIDATION_ERROR');
+      }
+
+      if (!password || password.length < 8) {
         throw new ApiError(400, 'Password must be at least 8 characters long', 'VALIDATION_ERROR');
       }
 
-      if (password && confirmPassword && password !== confirmPassword) {
+      if (confirmPassword !== undefined && password !== confirmPassword) {
         throw new ApiError(400, 'Passwords do not match', 'PASSWORD_MISMATCH');
       }
 
-      // Check for duplicate account
-      if (email) {
-        const existingEmail = await userModel.findByEmail(email);
-        if (existingEmail) {
-          throw new ApiError(409, 'An account with this email address already exists', 'DUPLICATE_EMAIL');
-        }
+      const allowedGenders = new Set(['male', 'female', 'non_binary', 'prefer_not_to_say']);
+      if (gender && !allowedGenders.has(gender)) {
+        throw new ApiError(400, 'Invalid gender option selected', 'VALIDATION_ERROR');
       }
 
-      if (mobile) {
-        const existingMobile = await userModel.findByMobile(mobile);
+      // Enforce operational city (Pune only)
+      const activeCity = await referenceModel.assertActiveCity(cityId || citySlug || city || 'pune');
+
+      const existingEmail = await userModel.findByEmail(normalizedEmail);
+      if (existingEmail) {
+        throw new ApiError(409, 'An account with this email address already exists', 'DUPLICATE_EMAIL');
+      }
+
+      let normalizedMobile = null;
+      if (mobile && String(mobile).trim()) {
+        const norm = otpService.normalizeIdentifier(mobile);
+        if (norm.type !== 'mobile') {
+          throw new ApiError(400, 'Invalid mobile number format', 'INVALID_MOBILE');
+        }
+        normalizedMobile = norm.value;
+        const existingMobile = await userModel.findByMobile(normalizedMobile);
         if (existingMobile) {
           throw new ApiError(409, 'An account with this mobile number already exists', 'DUPLICATE_MOBILE');
         }
       }
 
-      const primaryIdentifier = email ? email.trim().toLowerCase() : mobile.trim();
-
-      // If OTP verification for registration is requested/enabled
-      if (requireOtp) {
-        // Generate registration OTP
-        const otp = otpService.generateCode();
-        const otpHash = otpService.hash(otp, 'registration', primaryIdentifier);
-
-        await otpModel.createChallenge({
-          identifier: primaryIdentifier,
-          purpose: 'registration',
-          otpHash,
-          expiresInMinutes: env.OTP_EXPIRY_MINUTES,
-          metadata: { fullName, email, mobile, password },
-        });
-
-        await deliveryService.sendOtp({
-          identifier: primaryIdentifier,
-          otp,
-          purpose: 'registration',
-        });
-
-        return res.status(200).json({
-          success: true,
-          message: 'Verification code sent to your registered contact',
-          data: {
-            requiresOtp: true,
-            identifier: primaryIdentifier,
-            purpose: 'registration',
-            expiresIn: env.OTP_EXPIRY_MINUTES * 60,
-            resendIn: env.OTP_RESEND_COOLDOWN_SECONDS,
-          },
-        });
-      }
-
-      // Direct registration without OTP requirement
-      const newUser = await userModel.create({
-        fullName,
-        email,
-        mobile,
-        password,
-        role: 'musician',
-      });
-
-      const { token } = await sessionModel.createSession({
-        userId: newUser.id,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-        expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
-      });
-
-      res.cookie(env.SESSION_COOKIE_NAME, token, cookieOptions());
-
-      return res.status(201).json({
-        success: true,
-        message: 'Account created successfully',
-        data: {
-          user: userModel.toSafeUser(newUser),
-          token,
-        },
-      });
-    } catch (error) {
-      next(error);
-    }
-  },
-
-  // --------------------------------------------------------------------------
-  // 2. Verify Registration OTP
-  // --------------------------------------------------------------------------
-  async verifyRegistrationOtp(req, res, next) {
-    try {
-      const { identifier, otp } = req.body;
-
-      if (!identifier || !otp) {
-        throw new ApiError(400, 'Identifier and OTP code are required', 'VALIDATION_ERROR');
-      }
-
-      const cleanId = identifier.trim().toLowerCase();
-      const challenge = await otpModel.getLatestChallenge(cleanId, 'registration');
-
-      if (!challenge || Boolean(challenge.is_expired)) {
-        if (challenge) await otpModel.consumeChallenge(challenge.id);
-        throw new ApiError(400, 'Verification code has expired or is invalid. Please request a new code.', 'OTP_EXPIRED');
-      }
-
-      if (challenge.attempt_count >= challenge.max_attempts) {
-        await otpModel.consumeChallenge(challenge.id);
-        throw new ApiError(429, 'Too many incorrect attempts. Please request a new code.', 'OTP_ATTEMPTS_EXCEEDED');
-      }
-
-      const isValid = otpService.verifyHash(otp, 'registration', cleanId, challenge.otp_hash);
-      if (!isValid) {
-        await otpModel.incrementAttempts(challenge.id);
-        throw new ApiError(401, 'Incorrect verification code. Please check and try again.', 'INVALID_OTP');
-      }
-
-      // Valid OTP: consume challenge immediately
-      await otpModel.consumeChallenge(challenge.id);
-
-      const metadata = typeof challenge.metadata === 'string'
-        ? JSON.parse(challenge.metadata)
-        : (challenge.metadata || {});
-
-      // Double-check duplicates before inserting
-      if (metadata.email) {
-        const existing = await userModel.findByEmail(metadata.email);
-        if (existing) {
-          throw new ApiError(409, 'An account with this email address already exists', 'DUPLICATE_EMAIL');
+      if (hasExplicitUsername) {
+        const existingUser = await userModel.findByUsername(cleanUsername, { includeInactive: true });
+        if (existingUser) {
+          throw new ApiError(409, 'This username is already taken. Please choose another.', 'DUPLICATE_USERNAME');
         }
       }
 
-      const isEmail = cleanId.includes('@');
-      const newUser = await userModel.create({
-        fullName: metadata.fullName || 'Musician',
-        email: metadata.email || (isEmail ? cleanId : null),
-        mobile: metadata.mobile || (!isEmail ? cleanId : null),
-        password: metadata.password || null,
-        role: 'musician',
-        emailVerified: isEmail,
-        mobileVerified: !isEmail,
+      // Verify SMTP configuration before storing pending registration or claiming cooldown
+      emailOtpService.assertSmtpConfigured();
+
+      const passwordHash = await userModel.hashPassword(password);
+      const safeAvatarStyle = avatarStyle === 'feminine' ? 'feminine' : 'masculine';
+
+      const pending = await pendingRegistrationModel.create({
+        username: cleanUsername,
+        fullName: fullName.trim(),
+        email: normalizedEmail,
+        phone: normalizedMobile,
+        passwordHash,
+        payload: {
+          fullName: fullName.trim(),
+          username: cleanUsername,
+          email: normalizedEmail,
+          mobile: normalizedMobile,
+          dateOfBirth: dateOfBirth || null,
+          gender: gender || null,
+          cityId: Number(activeCity.id),
+          avatarStyle: safeAvatarStyle,
+          profilePhotoUrl: profilePhotoUrl || null,
+        },
+        expiresInMinutes: env.PENDING_REGISTRATION_EXPIRY_MINUTES,
       });
 
-      const { token } = await sessionModel.createSession({
-        userId: newUser.id,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-        expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
-      });
+      let issued;
+      try {
+        issued = await emailOtpService.issueOtp({
+          email: normalizedEmail,
+          purpose: OTP_PURPOSES.EMAIL_VERIFICATION,
+          pendingRegistrationId: pending.id,
+          recipientName: fullName.trim(),
+          metadata: {
+            pendingRegistrationId: Number(pending.id),
+            username: cleanUsername,
+            email: normalizedEmail,
+          },
+        });
+      } catch (err) {
+        await pendingRegistrationModel.consume(pending.id);
+        throw err;
+      }
 
-      res.cookie(env.SESSION_COOKIE_NAME, token, cookieOptions());
-
-      return res.status(201).json({
+      return res.status(200).json({
         success: true,
-        message: 'Account verified and created successfully',
+        message: 'Verification code sent to your email address. Verify OTP to activate your Jammit account.',
         data: {
-          user: userModel.toSafeUser(newUser),
-          token,
+          requiresOtp: true,
+          pendingRegistrationId: Number(pending.id),
+          identifier: issued.email,
+          maskedEmail: issued.maskedEmail,
+          verificationType: OTP_PURPOSES.EMAIL_VERIFICATION,
+          purpose: OTP_PURPOSES.EMAIL_VERIFICATION,
+          expiresIn: issued.expiresIn,
+          resendIn: issued.resendIn,
         },
       });
     } catch (error) {
@@ -205,7 +226,121 @@ export const authController = {
   },
 
   // --------------------------------------------------------------------------
-  // 3. Password Login
+  // 2. Verify Email Registration OTP (Creates permanent account ONLY after verification)
+  // --------------------------------------------------------------------------
+  async verifyRegistrationOtp(req, res, next) {
+    try {
+      const { identifier, email, otp, pendingRegistrationId } = req.body;
+      const rawEmail = email || identifier;
+
+      if (!rawEmail || !otp) {
+        throw new ApiError(400, 'Registered email address and 6-digit OTP code are required', 'VALIDATION_ERROR');
+      }
+
+      const { challenge, email: cleanEmail } = await emailOtpService.verifyOtp({
+        email: rawEmail,
+        otp,
+        purpose: OTP_PURPOSES.EMAIL_VERIFICATION,
+      });
+
+      let pending = null;
+      if (challenge.pending_registration_id || pendingRegistrationId) {
+        pending = await pendingRegistrationModel.findById(challenge.pending_registration_id || pendingRegistrationId);
+      }
+      if (!pending) {
+        pending = await pendingRegistrationModel.findLatestByDestination(cleanEmail);
+      }
+      if (!pending || Boolean(pending.is_expired)) {
+        throw new ApiError(400, 'Registration session expired. Please register again.', 'PENDING_REGISTRATION_EXPIRED');
+      }
+
+      await pendingRegistrationModel.markEmailVerified(pending.id);
+
+      const payload =
+        typeof pending.registration_payload === 'string'
+          ? JSON.parse(pending.registration_payload)
+          : (pending.registration_payload || {});
+
+      const { newUser, token } = await withTransaction(async (conn) => {
+        const dupEmail = await userModel.findByEmail(pending.email, { conn });
+        if (dupEmail) {
+          throw new ApiError(409, 'An account with this email address already exists', 'DUPLICATE_EMAIL');
+        }
+        if (payload.mobile) {
+          const dupMob = await userModel.findByMobile(payload.mobile, { conn });
+          if (dupMob) {
+            throw new ApiError(409, 'An account with this mobile number already exists', 'DUPLICATE_MOBILE');
+          }
+        }
+        const dupUser = await userModel.findByUsername(pending.username, { includeInactive: true, conn });
+        if (dupUser) {
+          throw new ApiError(409, 'This username is already taken', 'DUPLICATE_USERNAME');
+        }
+
+        const created = await userModel.create(
+          {
+            username: pending.username,
+            fullName: pending.full_name,
+            email: pending.email,
+            mobile: payload.mobile || null,
+            passwordHash: pending.password_hash,
+            dateOfBirth: payload.dateOfBirth || null,
+            gender: payload.gender || null,
+            cityId: payload.cityId || 1,
+            role: 'musician',
+            avatarUrl: payload.profilePhotoUrl || null,
+            avatarStyle: payload.avatarStyle || 'masculine',
+            emailVerified: true,
+            mobileVerified: false,
+          },
+          conn
+        );
+
+        await pendingRegistrationModel.consume(pending.id, conn);
+
+        await notificationService.notify(
+          {
+            userId: created.id,
+            type: 'registration_success',
+            title: 'Welcome to Jammit Pune! 🎸',
+            message: 'Your email is verified and account is active. Complete your musician profile to start jamming!',
+            relatedEntityType: 'user',
+            relatedEntityId: created.id,
+          },
+          conn
+        );
+
+        const session = await sessionModel.createSession(
+          {
+            userId: created.id,
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+            expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
+          },
+          conn
+        );
+
+        return { newUser: created, token: session.token };
+      });
+
+      res.cookie(env.SESSION_COOKIE_NAME, token, cookieOptions());
+
+      return res.status(201).json({
+        success: true,
+        message: 'Email verified and account created successfully',
+        data: {
+          user: userModel.toSafeUser(newUser),
+          token,
+          nextStep: 'complete_profile',
+        },
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  // --------------------------------------------------------------------------
+  // 3. Password Login (email, mobile contact, or username)
   // --------------------------------------------------------------------------
   async login(req, res, next) {
     try {
@@ -215,15 +350,27 @@ export const authController = {
         throw new ApiError(400, 'Identifier and password are required', 'VALIDATION_ERROR');
       }
 
-      const user = await userModel.findByIdentifier(identifier);
+      const user = await userModel.findByIdentifier(identifier, { includeInactive: true });
       if (!user || !user.password_hash) {
-        // Generic error to prevent enumeration
         throw new ApiError(401, 'Invalid credentials provided. Please try again.', 'INVALID_CREDENTIALS');
+      }
+
+      if (user.account_status === 'suspended') {
+        throw new ApiError(403, 'This account has been suspended. Please contact support.', 'ACCOUNT_SUSPENDED');
       }
 
       const match = await userModel.comparePassword(password, user.password_hash);
       if (!match) {
         throw new ApiError(401, 'Invalid credentials provided. Please try again.', 'INVALID_CREDENTIALS');
+      }
+
+      if (user.account_status === 'deactivated' || !user.is_active) {
+        throw new ApiError(
+          403,
+          'Your account is currently deactivated. Reactivate it to sign back in.',
+          'ACCOUNT_DEACTIVATED',
+          { canReactivate: true }
+        );
       }
 
       await userModel.updateLastLogin(user.id);
@@ -251,53 +398,34 @@ export const authController = {
   },
 
   // --------------------------------------------------------------------------
-  // 4. Request Passwordless Login OTP
+  // 4. Request Email-Only Passwordless Sign-In OTP
   // --------------------------------------------------------------------------
   async requestOtp(req, res, next) {
     try {
-      const { identifier, purpose = 'login' } = req.body;
-      const normalized = otpService.normalizeIdentifier(identifier);
+      const { identifier, email } = req.body;
+      const cleanEmail = otpService.normalizeEmail(email || identifier);
 
-      let user = null;
-      if (purpose === 'login') {
-        user = await userModel.findByIdentifier(normalized.value);
-        if (!user) {
-          throw new ApiError(404, 'No Jammit musician account found with this contact. Please create an account.', 'USER_NOT_FOUND');
-        }
+      const user = await userModel.findByEmail(cleanEmail, { includeInactive: false });
+      if (!user) {
+        throw new ApiError(404, 'No active Jammit musician account found with this email address.', 'USER_NOT_FOUND');
       }
 
-      const previous = await otpModel.getLatestChallenge(normalized.value, purpose);
-      if (previous && Number(previous.seconds_since_last_sent) < env.OTP_RESEND_COOLDOWN_SECONDS) {
-        const retryAfter = env.OTP_RESEND_COOLDOWN_SECONDS - Number(previous.seconds_since_last_sent);
-        throw new ApiError(429, `Please wait ${retryAfter}s before requesting a new code`, 'OTP_COOLDOWN', { retryAfter });
-      }
-
-      const otp = otpService.generateCode();
-      const otpHash = otpService.hash(otp, purpose, normalized.value);
-
-      await otpModel.createChallenge({
-        identifier: normalized.value,
-        purpose,
-        otpHash,
-        userId: user ? user.id : null,
-        expiresInMinutes: env.OTP_EXPIRY_MINUTES,
-      });
-
-      await deliveryService.sendOtp({
-        identifier: normalized.value,
-        otp,
-        purpose,
-        channel: normalized.type,
+      const issued = await emailOtpService.issueOtp({
+        email: cleanEmail,
+        purpose: OTP_PURPOSES.LOGIN,
+        userId: user.id,
+        recipientName: user.full_name,
       });
 
       return res.status(200).json({
         success: true,
-        message: 'Verification code generated and sent',
+        message: 'Verification code sent to your registered email address',
         data: {
-          identifier: normalized.value,
-          purpose,
-          expiresIn: env.OTP_EXPIRY_MINUTES * 60,
-          resendIn: env.OTP_RESEND_COOLDOWN_SECONDS,
+          identifier: issued.email,
+          maskedEmail: issued.maskedEmail,
+          purpose: issued.purpose,
+          expiresIn: issued.expiresIn,
+          resendIn: issued.resendIn,
         },
       });
     } catch (error) {
@@ -306,41 +434,26 @@ export const authController = {
   },
 
   // --------------------------------------------------------------------------
-  // 5. Verify Passwordless Login OTP
+  // 5. Verify Email-Only Sign-In OTP
   // --------------------------------------------------------------------------
   async verifyOtp(req, res, next) {
     try {
-      const { identifier, otp, purpose = 'login' } = req.body;
+      const { identifier, email, otp } = req.body;
+      const rawEmail = email || identifier;
 
-      if (!identifier || !otp) {
-        throw new ApiError(400, 'Identifier and OTP code are required', 'VALIDATION_ERROR');
+      if (!rawEmail || !otp) {
+        throw new ApiError(400, 'Registered email address and OTP code are required', 'VALIDATION_ERROR');
       }
 
-      const cleanId = identifier.trim().toLowerCase();
-      const challenge = await otpModel.getLatestChallenge(cleanId, purpose);
+      const { email: cleanEmail } = await emailOtpService.verifyOtp({
+        email: rawEmail,
+        otp,
+        purpose: OTP_PURPOSES.LOGIN,
+      });
 
-      if (!challenge || Boolean(challenge.is_expired)) {
-        if (challenge) await otpModel.consumeChallenge(challenge.id);
-        throw new ApiError(400, 'Verification code has expired. Please request a new code.', 'OTP_EXPIRED');
-      }
-
-      if (challenge.attempt_count >= challenge.max_attempts) {
-        await otpModel.consumeChallenge(challenge.id);
-        throw new ApiError(429, 'Too many incorrect attempts. Please request a new code.', 'OTP_ATTEMPTS_EXCEEDED');
-      }
-
-      const isValid = otpService.verifyHash(otp, purpose, cleanId, challenge.otp_hash);
-      if (!isValid) {
-        await otpModel.incrementAttempts(challenge.id);
-        throw new ApiError(401, 'Incorrect verification code. Please try again.', 'INVALID_OTP');
-      }
-
-      // Valid OTP: consume challenge
-      await otpModel.consumeChallenge(challenge.id);
-
-      const user = await userModel.findByIdentifier(cleanId);
+      const user = await userModel.findByEmail(cleanEmail, { includeInactive: false });
       if (!user) {
-        throw new ApiError(404, 'Account not found', 'USER_NOT_FOUND');
+        throw new ApiError(404, 'Account not found or inactive', 'USER_NOT_FOUND');
       }
 
       await userModel.updateLastLogin(user.id);
@@ -368,49 +481,41 @@ export const authController = {
   },
 
   // --------------------------------------------------------------------------
-  // 6. Forgot Password Request
+  // 6. Forgot Password Request (Email-Only OTP)
   // --------------------------------------------------------------------------
   async forgotPassword(req, res, next) {
     try {
-      const { identifier } = req.body;
-      const normalized = otpService.normalizeIdentifier(identifier);
+      const { identifier, email } = req.body;
+      const cleanEmail = otpService.normalizeEmail(email || identifier);
 
-      // Check if user exists
-      const user = await userModel.findByIdentifier(normalized.value);
+      // Fail visibly if SMTP is not configured rather than pretending an email was sent
+      emailOtpService.assertSmtpConfigured();
 
-      // Enforce cooldown if previous challenge exists
-      const previous = await otpModel.getLatestChallenge(normalized.value, 'password_reset');
+      const previous = await otpModel.getLatestEmailChallenge(cleanEmail, OTP_PURPOSES.PASSWORD_RESET);
       if (previous && Number(previous.seconds_since_last_sent) < env.OTP_RESEND_COOLDOWN_SECONDS) {
         const retryAfter = env.OTP_RESEND_COOLDOWN_SECONDS - Number(previous.seconds_since_last_sent);
-        throw new ApiError(429, `Please wait ${retryAfter}s before requesting another reset code`, 'OTP_COOLDOWN', { retryAfter });
+        throw new ApiError(429, `Please wait ${retryAfter}s before requesting another reset code`, 'OTP_COOLDOWN', {
+          retryAfter,
+        });
       }
 
+      const user = await userModel.findByEmail(cleanEmail, { includeInactive: false });
       if (user) {
-        const otp = otpService.generateCode();
-        const otpHash = otpService.hash(otp, 'password_reset', normalized.value);
-
-        await otpModel.createChallenge({
-          identifier: normalized.value,
-          purpose: 'password_reset',
-          otpHash,
+        await emailOtpService.issueOtp({
+          email: cleanEmail,
+          purpose: OTP_PURPOSES.PASSWORD_RESET,
           userId: user.id,
-          expiresInMinutes: env.OTP_EXPIRY_MINUTES,
-        });
-
-        await deliveryService.sendOtp({
-          identifier: normalized.value,
-          otp,
-          purpose: 'password_reset',
-          channel: normalized.type,
+          recipientName: user.full_name,
         });
       }
 
-      // Generic response to prevent account enumeration
       return res.status(200).json({
         success: true,
-        message: 'If an account exists with this contact, a reset code has been sent.',
+        message: 'If an account exists with this email, a password reset code has been sent.',
         data: {
-          identifier: normalized.value,
+          identifier: cleanEmail,
+          maskedEmail: otpService.maskEmail(cleanEmail),
+          purpose: OTP_PURPOSES.PASSWORD_RESET,
           expiresIn: env.OTP_EXPIRY_MINUTES * 60,
           resendIn: env.OTP_RESEND_COOLDOWN_SECONDS,
         },
@@ -421,14 +526,15 @@ export const authController = {
   },
 
   // --------------------------------------------------------------------------
-  // 7. Reset Password (with verified OTP)
+  // 7. Reset Password (with verified PASSWORD_RESET email OTP or resetToken)
   // --------------------------------------------------------------------------
   async resetPassword(req, res, next) {
     try {
-      const { identifier, otp, newPassword, confirmPassword } = req.body;
+      const { identifier, email, otp, resetToken, newPassword, confirmPassword } = req.body;
+      const rawEmail = email || identifier;
 
-      if (!identifier || !otp || !newPassword) {
-        throw new ApiError(400, 'Identifier, OTP code, and new password are required', 'VALIDATION_ERROR');
+      if (!newPassword || (!resetToken && (!rawEmail || !otp))) {
+        throw new ApiError(400, 'Registered email, OTP code (or reset token), and new password are required', 'VALIDATION_ERROR');
       }
 
       if (newPassword.length < 8) {
@@ -439,50 +545,53 @@ export const authController = {
         throw new ApiError(400, 'Passwords do not match', 'PASSWORD_MISMATCH');
       }
 
-      const cleanId = identifier.trim().toLowerCase();
-      const challenge = await otpModel.getLatestChallenge(cleanId, 'password_reset');
+      let user = null;
 
-      if (!challenge || Boolean(challenge.is_expired)) {
-        if (challenge) await otpModel.consumeChallenge(challenge.id);
-        throw new ApiError(400, 'Reset code has expired. Please request a new one.', 'OTP_EXPIRED');
+      if (resetToken) {
+        const tokenRec = await otpModel.consumePasswordResetToken(resetToken);
+        if (!tokenRec) {
+          throw new ApiError(400, 'Reset token is invalid or expired.', 'INVALID_RESET_TOKEN');
+        }
+        user = await userModel.findById(tokenRec.user_id);
+      } else {
+        const { email: cleanEmail } = await emailOtpService.verifyOtp({
+          email: rawEmail,
+          otp,
+          purpose: OTP_PURPOSES.PASSWORD_RESET,
+        });
+        user = await userModel.findByEmail(cleanEmail, { includeInactive: false });
       }
 
-      if (challenge.attempt_count >= challenge.max_attempts) {
-        await otpModel.consumeChallenge(challenge.id);
-        throw new ApiError(429, 'Too many incorrect attempts. Please request a new code.', 'OTP_ATTEMPTS_EXCEEDED');
-      }
-
-      const isValid = otpService.verifyHash(otp, 'password_reset', cleanId, challenge.otp_hash);
-      if (!isValid) {
-        await otpModel.incrementAttempts(challenge.id);
-        throw new ApiError(401, 'Invalid reset code. Please try again.', 'INVALID_OTP');
-      }
-
-      // Consume OTP immediately
-      await otpModel.consumeChallenge(challenge.id);
-
-      const user = await userModel.findByIdentifier(cleanId);
       if (!user) {
         throw new ApiError(404, 'Account not found', 'USER_NOT_FOUND');
       }
 
-      // Update password & invalidate all previous sessions
-      await userModel.updatePassword(user.id, newPassword);
-      await sessionModel.revokeAllUserSessions(user.id);
+      const { token } = await withTransaction(async (conn) => {
+        await userModel.updatePassword(user.id, newPassword, conn);
+        await sessionModel.revokeAllUserSessions(user.id, conn);
 
-      // Create new session
-      const { token } = await sessionModel.createSession({
-        userId: user.id,
-        ipAddress: req.ip,
-        userAgent: req.get('user-agent'),
-        expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
+        const session = await sessionModel.createSession(
+          {
+            userId: user.id,
+            ipAddress: req.ip,
+            userAgent: req.get('user-agent'),
+            expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
+          },
+          conn
+        );
+
+        return { token: session.token };
       });
+
+      if (user.email) {
+        await otpModel.invalidatePreviousEmailChallenges(user.email, OTP_PURPOSES.PASSWORD_RESET);
+      }
 
       res.cookie(env.SESSION_COOKIE_NAME, token, cookieOptions());
 
       return res.status(200).json({
         success: true,
-        message: 'Password reset successfully. You are now logged in.',
+        message: 'Password has been reset successfully. Previous sessions have been revoked.',
         data: {
           user: userModel.toSafeUser(user),
           token,
@@ -494,57 +603,69 @@ export const authController = {
   },
 
   // --------------------------------------------------------------------------
-  // 8. Resend OTP
+  // 8. Resend Email-Only OTP
   // --------------------------------------------------------------------------
   async resendOtp(req, res, next) {
     try {
-      const { identifier, purpose = 'login' } = req.body;
-      const normalized = otpService.normalizeIdentifier(identifier);
-
-      const previous = await otpModel.getLatestChallenge(normalized.value, purpose);
-      if (previous && Number(previous.seconds_since_last_sent) < env.OTP_RESEND_COOLDOWN_SECONDS) {
-        const retryAfter = env.OTP_RESEND_COOLDOWN_SECONDS - Number(previous.seconds_since_last_sent);
-        throw new ApiError(429, `Please wait ${retryAfter}s before requesting a new code`, 'OTP_COOLDOWN', { retryAfter });
-      }
+      const { identifier, email, purpose = OTP_PURPOSES.EMAIL_VERIFICATION, pendingRegistrationId } = req.body;
+      const cleanEmail = otpService.normalizeEmail(email || identifier);
+      const canonicalPurpose = emailOtpService.resolvePurpose(purpose);
 
       let userId = null;
+      let resolvedPendingId = pendingRegistrationId || null;
+      let recipientName = 'Musician';
       let metadata = null;
 
-      if (previous) {
-        userId = previous.user_id;
-        metadata = previous.metadata;
-      } else if (purpose === 'login' || purpose === 'password_reset') {
-        const user = await userModel.findByIdentifier(normalized.value);
-        if (user) userId = user.id;
+      if (canonicalPurpose === OTP_PURPOSES.EMAIL_VERIFICATION) {
+        const pending = resolvedPendingId
+          ? await pendingRegistrationModel.findById(resolvedPendingId)
+          : await pendingRegistrationModel.findLatestByDestination(cleanEmail);
+        if (pending && !pending.is_expired) {
+          resolvedPendingId = Number(pending.id);
+          recipientName = pending.full_name || 'Musician';
+          metadata = { pendingRegistrationId: Number(pending.id), email: cleanEmail };
+        }
+      } else {
+        const user = await userModel.findByEmail(cleanEmail, { includeInactive: false });
+        if (user) {
+          userId = user.id;
+          recipientName = user.full_name || 'Musician';
+        } else if (canonicalPurpose === OTP_PURPOSES.PASSWORD_RESET) {
+          emailOtpService.assertSmtpConfigured();
+          return res.status(200).json({
+            success: true,
+            message: 'If an account exists with this email, a new verification code has been sent.',
+            data: {
+              identifier: cleanEmail,
+              maskedEmail: otpService.maskEmail(cleanEmail),
+              purpose: canonicalPurpose,
+              expiresIn: env.OTP_EXPIRY_MINUTES * 60,
+              resendIn: env.OTP_RESEND_COOLDOWN_SECONDS,
+            },
+          });
+        } else {
+          throw new ApiError(404, 'No active Jammit account found with this email address.', 'USER_NOT_FOUND');
+        }
       }
 
-      const otp = otpService.generateCode();
-      const otpHash = otpService.hash(otp, purpose, normalized.value);
-
-      await otpModel.createChallenge({
-        identifier: normalized.value,
-        purpose,
-        otpHash,
+      const issued = await emailOtpService.issueOtp({
+        email: cleanEmail,
+        purpose: canonicalPurpose,
         userId,
-        expiresInMinutes: env.OTP_EXPIRY_MINUTES,
-        metadata: metadata ? (typeof metadata === 'string' ? JSON.parse(metadata) : metadata) : null,
-      });
-
-      await deliveryService.sendOtp({
-        identifier: normalized.value,
-        otp,
-        purpose,
-        channel: normalized.type,
+        pendingRegistrationId: resolvedPendingId,
+        recipientName,
+        metadata,
       });
 
       return res.status(200).json({
         success: true,
-        message: 'New verification code sent',
+        message: 'A new verification code has been sent to your email address',
         data: {
-          identifier: normalized.value,
-          purpose,
-          expiresIn: env.OTP_EXPIRY_MINUTES * 60,
-          resendIn: env.OTP_RESEND_COOLDOWN_SECONDS,
+          identifier: issued.email,
+          maskedEmail: issued.maskedEmail,
+          purpose: issued.purpose,
+          expiresIn: issued.expiresIn,
+          resendIn: issued.resendIn,
         },
       });
     } catch (error) {
@@ -565,7 +686,7 @@ export const authController = {
   },
 
   // --------------------------------------------------------------------------
-  // 10. Logout
+  // 10. Logout & Session Management
   // --------------------------------------------------------------------------
   async logout(req, res, next) {
     try {
@@ -582,5 +703,105 @@ export const authController = {
       next(error);
     }
   },
-};
 
+  async listSessions(req, res, next) {
+    try {
+      const sessions = await sessionModel.listUserSessions(req.user.id, req.rawSessionToken);
+      return res.json({ success: true, data: { sessions } });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async revokeSession(req, res, next) {
+    try {
+      const revoked = await sessionModel.revokeSessionById(Number(req.params.sessionId), req.user.id);
+      if (!revoked) {
+        throw new ApiError(404, 'Session not found', 'SESSION_NOT_FOUND');
+      }
+      return res.json({ success: true, message: 'Session revoked' });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async logoutAll(req, res, next) {
+    try {
+      await sessionModel.revokeAllUserSessions(req.user.id);
+      res.clearCookie(env.SESSION_COOKIE_NAME, clearCookieOptions());
+      return res.json({ success: true, message: 'All active sessions revoked' });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  // --------------------------------------------------------------------------
+  // 11. Account Deactivation & Reactivation
+  // --------------------------------------------------------------------------
+  async deactivateAccount(req, res, next) {
+    try {
+      const { password } = req.body;
+      const user = await userModel.findById(req.user.id);
+      if (!user) throw new ApiError(404, 'User not found', 'USER_NOT_FOUND');
+
+      if (user.password_hash) {
+        if (!password) {
+          throw new ApiError(400, 'Please confirm your password to deactivate your account', 'VALIDATION_ERROR');
+        }
+        const ok = await userModel.comparePassword(password, user.password_hash);
+        if (!ok) {
+          throw new ApiError(401, 'Incorrect password', 'INVALID_CREDENTIALS');
+        }
+      }
+
+      await userModel.setAccountStatus(user.id, 'deactivated');
+      await sessionModel.revokeAllUserSessions(user.id);
+      res.clearCookie(env.SESSION_COOKIE_NAME, clearCookieOptions());
+
+      return res.json({
+        success: true,
+        message: 'Your account has been deactivated. You can reactivate anytime by signing in.',
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  async reactivateAccount(req, res, next) {
+    try {
+      const { identifier, password } = req.body;
+      if (!identifier || !password) {
+        throw new ApiError(400, 'Identifier and password are required', 'VALIDATION_ERROR');
+      }
+      const user = await userModel.findByIdentifier(identifier, { includeInactive: true });
+      if (!user || !user.password_hash) {
+        throw new ApiError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
+      }
+      if (user.account_status === 'suspended') {
+        throw new ApiError(403, 'Suspended accounts cannot be self-reactivated', 'ACCOUNT_SUSPENDED');
+      }
+      const ok = await userModel.comparePassword(password, user.password_hash);
+      if (!ok) {
+        throw new ApiError(401, 'Invalid credentials', 'INVALID_CREDENTIALS');
+      }
+
+      await userModel.setAccountStatus(user.id, 'active');
+      const reactivated = await userModel.findById(user.id);
+      const { token } = await sessionModel.createSession({
+        userId: user.id,
+        ipAddress: req.ip,
+        userAgent: req.get('user-agent'),
+        expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
+      });
+      res.cookie(env.SESSION_COOKIE_NAME, token, cookieOptions());
+
+      return res.json({
+        success: true,
+        message: 'Account reactivated successfully',
+        data: { user: userModel.toSafeUser(reactivated), token },
+      });
+    } catch (error) {
+      next(error);
+    }
+  },
+};

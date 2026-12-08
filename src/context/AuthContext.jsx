@@ -1,30 +1,81 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import { authApi } from '../services/apiClient';
+import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import { authApi, profileApi, referenceApi, notificationsApi } from '../services/apiClient';
 
 const AuthContext = createContext(null);
 const SESSION_MARKER_KEY = 'jammit:auth_hint';
 
+const FALLBACK_CITIES = [
+  { id: 1, name: 'Pune', slug: 'pune', state: 'Maharashtra', isActive: true, isComingSoon: false },
+];
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
+  const [profile, setProfile] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [referenceData, setReferenceData] = useState({
+    cities: FALLBACK_CITIES,
+    areas: [],
+    instruments: [],
+    genres: [],
+    settings: {},
+  });
+  const [notifications, setNotifications] = useState({ items: [], unreadCount: 0 });
 
-  // Restore authenticated session on initial load
+  const loadReferenceData = useCallback(async () => {
+    try {
+      const res = await referenceApi.bootstrap();
+      if (res.success && res.data) {
+        setReferenceData(res.data);
+      }
+    } catch {
+      // Keep safe defaults
+    }
+  }, []);
+
+  const refreshProfile = useCallback(async () => {
+    try {
+      const res = await profileApi.getMe();
+      if (res.success && res.data?.profile) {
+        setProfile(res.data.profile);
+        return res.data.profile;
+      }
+    } catch {
+      setProfile(null);
+    }
+    return null;
+  }, []);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const res = await notificationsApi.list({ limit: 25 });
+      if (res.success && res.data) {
+        setNotifications(res.data);
+      }
+    } catch {
+      setNotifications({ items: [], unreadCount: 0 });
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
 
-    async function checkSession() {
+    async function init() {
+      await loadReferenceData();
       try {
         const response = await authApi.me();
         if (active && response.success && response.data?.user) {
           setUser(response.data.user);
           localStorage.setItem(SESSION_MARKER_KEY, 'true');
+          await Promise.all([refreshProfile(), refreshNotifications()]);
         } else if (active) {
           setUser(null);
+          setProfile(null);
           localStorage.removeItem(SESSION_MARKER_KEY);
         }
       } catch {
         if (active) {
           setUser(null);
+          setProfile(null);
           localStorage.removeItem(SESSION_MARKER_KEY);
         }
       } finally {
@@ -32,94 +83,105 @@ export function AuthProvider({ children }) {
       }
     }
 
-    checkSession();
+    init();
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadReferenceData, refreshProfile, refreshNotifications]);
 
-  // 1. Password login
+  const hydrateAfterAuth = async (authenticatedUser) => {
+    setUser(authenticatedUser);
+    localStorage.setItem(SESSION_MARKER_KEY, 'true');
+    await Promise.all([refreshProfile(), refreshNotifications()]);
+    return authenticatedUser;
+  };
+
   const loginWithPassword = async (identifier, password) => {
     const response = await authApi.login({ identifier, password });
     if (response.success && response.data?.user) {
-      setUser(response.data.user);
-      localStorage.setItem(SESSION_MARKER_KEY, 'true');
+      return hydrateAfterAuth(response.data.user);
     }
-    return response.data?.user;
+    return null;
   };
 
-  // 2. Request OTP
-  const requestOtp = async (identifier, purpose = 'login') => {
-    return authApi.requestOtp({ identifier, purpose });
+  const requestOtp = async (identifier, purpose = 'LOGIN') => {
+    return authApi.requestOtp({ identifier, email: identifier, purpose });
   };
 
-  // 3. Verify OTP login
-  const verifyOtp = async (identifier, otp, purpose = 'login') => {
-    const response = await authApi.verifyOtp({ identifier, otp, purpose });
+  const verifyOtp = async (identifier, otp, purpose = 'LOGIN') => {
+    const response = await authApi.verifyOtp({ identifier, email: identifier, otp, purpose });
     if (response.success && response.data?.user) {
-      setUser(response.data.user);
-      localStorage.setItem(SESSION_MARKER_KEY, 'true');
+      return hydrateAfterAuth(response.data.user);
     }
-    return response.data?.user;
+    return null;
   };
 
-  // 4. Register
   const register = async (userData) => {
     return authApi.register(userData);
   };
 
-  // 5. Verify Registration OTP
-  const verifyRegistrationOtp = async (identifier, otp) => {
-    const response = await authApi.verifyRegistrationOtp({ identifier, otp });
+  const verifyRegistrationOtp = async (payload) => {
+    const response = await authApi.verifyRegistrationOtp(payload);
     if (response.success && response.data?.user) {
-      setUser(response.data.user);
-      localStorage.setItem(SESSION_MARKER_KEY, 'true');
+      const authed = await hydrateAfterAuth(response.data.user);
+      return { completed: true, user: authed, nextStep: response.data.nextStep };
     }
-    return response.data?.user;
+    return { completed: false, data: response.data };
   };
 
-  // 6. Forgot password
-  const forgotPassword = async (identifier) => {
-    return authApi.forgotPassword({ identifier });
-  };
+  const forgotPassword = async (identifier) => authApi.forgotPassword({ identifier });
 
-  // 7. Reset password
   const resetPassword = async (identifier, otp, newPassword, confirmPassword) => {
-    const response = await authApi.resetPassword({
-      identifier,
-      otp,
-      newPassword,
-      confirmPassword,
-    });
+    const response = await authApi.resetPassword({ identifier, otp, newPassword, confirmPassword });
     if (response.success && response.data?.user) {
-      setUser(response.data.user);
-      localStorage.setItem(SESSION_MARKER_KEY, 'true');
+      return hydrateAfterAuth(response.data.user);
     }
-    return response.data?.user;
+    return null;
   };
 
-  // 8. Resend OTP
-  const resendOtp = async (identifier, purpose = 'login') => {
-    return authApi.resendOtp({ identifier, purpose });
+  const resendOtp = async (arg1, arg2 = 'login') => {
+    const payload = typeof arg1 === 'string' ? { identifier: arg1, purpose: arg2 } : arg1;
+    return authApi.resendOtp(payload);
   };
 
-  // 9. Logout
   const logout = async () => {
     try {
       await authApi.logout();
     } catch {
-      // Ignore network errors on logout
+      // ignore
     }
     setUser(null);
+    setProfile(null);
+    setNotifications({ items: [], unreadCount: 0 });
     localStorage.removeItem(SESSION_MARKER_KEY);
+  };
+
+  const markNotificationRead = async (id) => {
+    await notificationsApi.markRead(id);
+    await refreshNotifications();
+  };
+
+  const markAllNotificationsRead = async () => {
+    await notificationsApi.markAllRead();
+    await refreshNotifications();
   };
 
   return (
     <AuthContext.Provider
       value={{
         user,
+        setUser,
+        profile,
+        setProfile,
         loading,
         isAuthenticated: Boolean(user),
+        referenceData,
+        notifications,
+        refreshReferenceData: loadReferenceData,
+        refreshProfile,
+        refreshNotifications,
+        markNotificationRead,
+        markAllNotificationsRead,
         loginWithPassword,
         requestOtp,
         verifyOtp,
@@ -143,4 +205,3 @@ export const useAuth = () => {
   }
   return context;
 };
-

@@ -1,21 +1,22 @@
 import React, { useState } from 'react';
-import { 
-  Eye, 
-  EyeOff, 
-  ArrowRight, 
-  AlertCircle, 
+import {
+  Eye,
+  EyeOff,
+  ArrowRight,
+  AlertCircle,
   CheckCircle2,
-  Radio
+  Radio,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { authApi } from '../services/apiClient';
 import OtpInput from '../components/auth/OtpInput';
+import Checkbox from '../components/ui/Checkbox';
+import { maskEmail } from '../utils/maskEmail';
 
 export default function LoginView({ onNavigate, onSuccess }) {
-  const { loginWithPassword, requestOtp, verifyOtp } = useAuth();
+  const { loginWithPassword, requestOtp, verifyOtp, resendOtp, refreshProfile, refreshNotifications, setUser } = useAuth();
 
-  // Mode: 'password' or 'otp'
-  const [authMode, setAuthMode] = useState('password'); 
-  // For OTP flow: 'enter_identifier' or 'enter_otp'
+  const [authMode, setAuthMode] = useState('password');
   const [otpStep, setOtpStep] = useState('enter_identifier');
 
   const [identifier, setIdentifier] = useState('');
@@ -23,23 +24,25 @@ export default function LoginView({ onNavigate, onSuccess }) {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
 
-  // OTP State
+  const [otpEmail, setOtpEmail] = useState('');
+  const [maskedOtpEmail, setMaskedOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [resendCooldown, setResendCooldown] = useState(30);
+  const [resendTrigger, setResendTrigger] = useState(0);
 
-  // Status
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [canReactivate, setCanReactivate] = useState(false);
   const [successMessage, setSuccessMessage] = useState(null);
 
-  // 1. Password Login Submit
   const handlePasswordSubmit = async (e) => {
     e.preventDefault();
     setError(null);
+    setCanReactivate(false);
     setSuccessMessage(null);
 
     if (!identifier.trim()) {
-      setError('Please enter your email address or mobile number.');
+      setError('Please enter your username, email address, or mobile number.');
       return;
     }
     if (!password) {
@@ -56,37 +59,75 @@ export default function LoginView({ onNavigate, onSuccess }) {
         onNavigate('home');
       }
     } catch (err) {
+      if (err.code === 'ACCOUNT_DEACTIVATED') {
+        setCanReactivate(true);
+      }
       setError(err.message || 'Invalid credentials. Please verify your details.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  // 2. Request OTP for Passwordless Login
-  const handleRequestOtp = async (e) => {
-    if (e) e.preventDefault();
-    setError(null);
-    setSuccessMessage(null);
-
-    if (!identifier.trim()) {
-      setError('Please enter your email address or mobile number.');
-      return;
-    }
-
+  const handleReactivate = async () => {
     setIsLoading(true);
+    setError(null);
     try {
-      const res = await requestOtp(identifier.trim(), 'login');
-      setResendCooldown(res.data?.resendIn || 30);
-      setOtpStep('enter_otp');
-      setSuccessMessage('A 6-digit login code has been dispatched.');
+      const res = await authApi.reactivate({ identifier: identifier.trim(), password });
+      if (res.data?.user) {
+        setUser(res.data.user);
+        await Promise.all([refreshProfile(), refreshNotifications()]);
+        onSuccess?.(res.data.user, 'Account reactivated! Welcome back. 🎸');
+      }
     } catch (err) {
-      setError(err.message || 'Unable to generate login code. Please check your contact.');
+      setError(err.message || 'Could not reactivate account.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  // 3. Verify OTP Submit
+  const handleRequestOtp = async (e) => {
+    if (e) e.preventDefault();
+    setError(null);
+    setSuccessMessage(null);
+
+    const cleanEmail = otpEmail.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter a valid registered email address.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const res = await requestOtp(cleanEmail, 'LOGIN');
+      setResendCooldown(res.data?.resendIn || 30);
+      setMaskedOtpEmail(res.data?.maskedEmail || maskEmail(cleanEmail));
+      setResendTrigger((c) => c + 1);
+      setOtpStep('enter_otp');
+      setSuccessMessage('A 6-digit login code has been sent to your email address.');
+    } catch (err) {
+      setError(err.message || 'Unable to send login code. Please check your email address.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResendLoginOtp = async () => {
+    setError(null);
+    setSuccessMessage(null);
+    setIsLoading(true);
+    try {
+      const cleanEmail = otpEmail.trim().toLowerCase();
+      const res = await resendOtp({ identifier: cleanEmail, email: cleanEmail, purpose: 'LOGIN' });
+      setResendCooldown(res.data?.resendIn || 30);
+      setResendTrigger((c) => c + 1);
+      setSuccessMessage('A fresh login code has been sent to your email.');
+    } catch (err) {
+      setError(err.message || 'Could not resend login code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleVerifyOtp = async (e) => {
     if (e) e.preventDefault();
     setError(null);
@@ -98,7 +139,7 @@ export default function LoginView({ onNavigate, onSuccess }) {
 
     setIsLoading(true);
     try {
-      const user = await verifyOtp(identifier.trim(), otpCode, 'login');
+      const user = await verifyOtp(otpEmail.trim().toLowerCase(), otpCode, 'LOGIN');
       if (onSuccess) {
         onSuccess(user, 'Authenticated via one-time passcode! ⚡');
       } else {
@@ -113,7 +154,6 @@ export default function LoginView({ onNavigate, onSuccess }) {
 
   return (
     <div className="pt-28 pb-20 max-w-md mx-auto px-4 text-left">
-      {/* Brand Header */}
       <div className="text-center mb-8 space-y-2">
         <div className="inline-flex w-12 h-12 rounded-2xl bg-gradient-to-br from-[#dfa06e] via-[#c5935f] to-[#342419] p-0.5 shadow-xl shadow-[#dfa06e]/15 mb-2">
           <div className="w-full h-full bg-[#090807] rounded-[14px] flex items-center justify-center">
@@ -124,17 +164,13 @@ export default function LoginView({ onNavigate, onSuccess }) {
           Welcome to Jammit
         </h1>
         <p className="text-xs sm:text-sm text-[#b5aba0]">
-          Connect with indie musicians, book recording rooms & find open jam sessions.
+          Connect with Pune musicians, book recording rooms &amp; find open jam sessions.
         </p>
       </div>
 
-      {/* Main Glass Card */}
       <div className="rounded-3xl glass-card border border-white/10 p-6 sm:p-8 shadow-2xl relative overflow-hidden">
-        
-        {/* Subtle Warm Highlight Glow */}
         <div className="absolute top-0 right-0 w-36 h-36 bg-[#dfa06e]/10 rounded-full blur-3xl pointer-events-none" />
-        
-        {/* Auth Mode Tabs */}
+
         <div className="flex items-center gap-1 bg-[#14110e] border border-white/8 rounded-2xl p-1 mb-6">
           <button
             type="button"
@@ -167,54 +203,56 @@ export default function LoginView({ onNavigate, onSuccess }) {
           </button>
         </div>
 
-        {/* Global Error Banner */}
         {error && (
-          <div className="mb-5 p-3.5 rounded-2xl bg-red-950/30 border border-red-500/30 flex items-start gap-2.5 text-xs text-red-300 animate-in fade-in">
-            <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
-            <span className="leading-relaxed">{error}</span>
+          <div role="alert" className="mb-5 p-3.5 rounded-2xl bg-red-950/30 border border-red-500/30 space-y-2 text-xs text-red-300">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 shrink-0 text-red-400 mt-0.5" />
+              <span className="leading-relaxed">{error}</span>
+            </div>
+            {canReactivate && (
+              <button
+                type="button"
+                onClick={handleReactivate}
+                className="px-4 py-1.5 rounded-full bg-[#dfa06e] text-[#090807] font-bold text-xs cursor-pointer"
+              >
+                Reactivate Account &amp; Sign In
+              </button>
+            )}
           </div>
         )}
 
-        {/* Global Success Banner */}
         {successMessage && (
-          <div className="mb-5 p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 flex items-start gap-2.5 text-xs text-emerald-300 animate-in fade-in">
+          <div className="mb-5 p-3.5 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 flex items-start gap-2.5 text-xs text-emerald-300">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400 mt-0.5" />
             <span className="leading-relaxed">{successMessage}</span>
           </div>
         )}
 
-        {/* ================================================================ */}
-        {/* A. PASSWORD LOGIN FORM */}
-        {/* ================================================================ */}
         {authMode === 'password' && (
-          <form onSubmit={handlePasswordSubmit} className="space-y-4">
-            
-            {/* Identifier Input */}
+          <form onSubmit={handlePasswordSubmit} noValidate className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[#b5aba0] flex items-center justify-between">
-                <span>Email or Mobile Number</span>
+              <label htmlFor="login-identifier" className="text-xs font-medium text-[#b5aba0] block">
+                Username, Email, or Mobile Number
               </label>
-              <div className="relative">
-                <input
-                  type="text"
-                  value={identifier}
-                  onChange={(e) => {
-                    setIdentifier(e.target.value);
-                    if (error) setError(null);
-                  }}
-                  placeholder="name@example.com or +919876543210"
-                  className="w-full bg-[#14110e] border border-white/10 focus:border-[#dfa06e] focus:ring-2 focus:ring-[#dfa06e]/20 rounded-2xl px-4 py-3 text-sm text-[#f6f2ec] placeholder-[#787067] outline-none transition-all"
-                  disabled={isLoading}
-                  autoComplete="username"
-                  required
-                />
-              </div>
+              <input
+                id="login-identifier"
+                type="text"
+                value={identifier}
+                onChange={(e) => {
+                  setIdentifier(e.target.value);
+                  if (error) setError(null);
+                }}
+                placeholder="aarav_strings, name@example.com, or 9876543210"
+                className="jammit-input"
+                disabled={isLoading}
+                autoComplete="username"
+                required
+              />
             </div>
 
-            {/* Password Input */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label className="text-xs font-medium text-[#b5aba0]">
+                <label htmlFor="login-password" className="text-xs font-medium text-[#b5aba0]">
                   Password
                 </label>
                 <button
@@ -227,6 +265,7 @@ export default function LoginView({ onNavigate, onSuccess }) {
               </div>
               <div className="relative">
                 <input
+                  id="login-password"
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => {
@@ -234,36 +273,31 @@ export default function LoginView({ onNavigate, onSuccess }) {
                     if (error) setError(null);
                   }}
                   placeholder="••••••••••••"
-                  className="w-full bg-[#14110e] border border-white/10 focus:border-[#dfa06e] focus:ring-2 focus:ring-[#dfa06e]/20 rounded-2xl px-4 py-3 pr-11 text-sm text-[#f6f2ec] placeholder-[#787067] outline-none transition-all"
+                  className="jammit-input pr-11"
                   disabled={isLoading}
                   autoComplete="current-password"
                   required
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#787067] hover:text-[#b5aba0] transition-colors p-1"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#787067] hover:text-[#b5aba0] p-1 cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
-            {/* Remember Me */}
-            <div className="flex items-center gap-2 pt-1">
-              <input
-                type="checkbox"
+            <div className="pt-1">
+              <Checkbox
                 id="rememberMe"
                 checked={rememberMe}
-                onChange={(e) => setRememberMe(e.target.checked)}
-                className="w-4 h-4 rounded bg-[#14110e] border-white/10 text-[#dfa06e] focus:ring-0 focus:ring-offset-0 accent-[#dfa06e] cursor-pointer"
+                onChange={setRememberMe}
+                label="Remember this device for 7 days"
               />
-              <label htmlFor="rememberMe" className="text-xs text-[#b5aba0] cursor-pointer select-none">
-                Remember this device for 7 days
-              </label>
             </div>
 
-            {/* Submit Button */}
             <button
               type="submit"
               disabled={isLoading}
@@ -278,36 +312,33 @@ export default function LoginView({ onNavigate, onSuccess }) {
                 </>
               )}
             </button>
-
           </form>
         )}
 
-        {/* ================================================================ */}
-        {/* B. PASSWORDLESS OTP FLOW */}
-        {/* ================================================================ */}
         {authMode === 'otp' && (
           <div>
             {otpStep === 'enter_identifier' ? (
-              <form onSubmit={handleRequestOtp} className="space-y-4">
+              <form onSubmit={handleRequestOtp} noValidate className="space-y-4">
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-[#b5aba0]">
-                    Registered Email or Mobile Number
+                  <label htmlFor="otp-identifier" className="text-xs font-medium text-[#b5aba0] block">
+                    Registered Email Address
                   </label>
                   <input
-                    type="text"
-                    value={identifier}
+                    id="otp-identifier"
+                    type="email"
+                    value={otpEmail}
                     onChange={(e) => {
-                      setIdentifier(e.target.value);
+                      setOtpEmail(e.target.value);
                       if (error) setError(null);
                     }}
-                    placeholder="name@example.com or +919876543210"
-                    className="w-full bg-[#14110e] border border-white/10 focus:border-[#dfa06e] focus:ring-2 focus:ring-[#dfa06e]/20 rounded-2xl px-4 py-3 text-sm text-[#f6f2ec] placeholder-[#787067] outline-none transition-all"
+                    placeholder="musician@example.com"
+                    className="jammit-input"
                     disabled={isLoading}
                     autoFocus
                     required
                   />
                   <p className="text-[11px] text-[#787067]">
-                    We'll deliver a secure 6-digit one-time code to authenticate your session instantly.
+                    We&apos;ll email a 6-digit one-time passcode to authenticate your session.
                   </p>
                 </div>
 
@@ -316,15 +347,15 @@ export default function LoginView({ onNavigate, onSuccess }) {
                   disabled={isLoading}
                   className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#e8b082] to-[#dfa06e] hover:brightness-110 text-[#090807] font-bold text-sm transition-all shadow-lg shadow-[#dfa06e]/15 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  {isLoading ? <span>Generating Code…</span> : <span>Send One-Time Code</span>}
+                  {isLoading ? <span>Sending Email Code…</span> : <span>Send Email OTP</span>}
                 </button>
               </form>
             ) : (
-              <form onSubmit={handleVerifyOtp} className="space-y-5">
+              <form onSubmit={handleVerifyOtp} noValidate className="space-y-5">
                 <div className="text-center space-y-1">
-                  <span className="text-[11px] uppercase tracking-wider text-[#dfa06e] font-semibold">Verification Code</span>
+                  <span className="text-[11px] uppercase tracking-wider text-[#dfa06e] font-semibold">Email Verification Code</span>
                   <p className="text-xs text-[#b5aba0]">
-                    Sent to: <strong className="text-[#f6f2ec]">{identifier}</strong>
+                    Sent to: <strong className="text-[#f6f2ec] font-mono">{maskedOtpEmail || maskEmail(otpEmail)}</strong>
                   </p>
                   <button
                     type="button"
@@ -332,10 +363,11 @@ export default function LoginView({ onNavigate, onSuccess }) {
                       setOtpStep('enter_identifier');
                       setOtpCode('');
                       setError(null);
+                      setSuccessMessage(null);
                     }}
                     className="text-[11px] text-[#dfa06e] hover:underline cursor-pointer"
                   >
-                    Change contact
+                    Change email
                   </button>
                 </div>
 
@@ -348,7 +380,8 @@ export default function LoginView({ onNavigate, onSuccess }) {
                   }}
                   onComplete={handleVerifyOtp}
                   resendCooldown={resendCooldown}
-                  onResend={handleRequestOtp}
+                  resendTrigger={resendTrigger}
+                  onResend={handleResendLoginOtp}
                   isLoading={isLoading}
                 />
 
@@ -357,17 +390,16 @@ export default function LoginView({ onNavigate, onSuccess }) {
                   disabled={isLoading || otpCode.length !== 6}
                   className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#e8b082] to-[#dfa06e] hover:brightness-110 text-[#090807] font-bold text-sm transition-all shadow-lg shadow-[#dfa06e]/15 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  {isLoading ? <span>Verifying Code…</span> : <span>Verify & Launch Studio</span>}
+                  {isLoading ? <span>Verifying Code…</span> : <span>Verify &amp; Launch Studio</span>}
                 </button>
               </form>
             )}
           </div>
         )}
 
-        {/* Card Footer: Switch to Register */}
         <div className="mt-8 pt-6 border-t border-white/5 text-center">
           <p className="text-xs text-[#b5aba0]">
-            Don't have a Jammit musician account?{' '}
+            Don&apos;t have a Jammit musician account?{' '}
             <button
               type="button"
               onClick={() => onNavigate('register')}
@@ -377,7 +409,6 @@ export default function LoginView({ onNavigate, onSuccess }) {
             </button>
           </p>
         </div>
-
       </div>
     </div>
   );

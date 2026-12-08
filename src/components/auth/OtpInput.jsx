@@ -7,6 +7,7 @@ export default function OtpInput({
   onChange,
   onComplete,
   resendCooldown = 30,
+  resendTrigger = 0,
   onResend,
   isLoading = false,
   error = null,
@@ -29,7 +30,7 @@ export default function OtpInput({
   // Resend Countdown Timer
   useEffect(() => {
     setCountdown(resendCooldown);
-  }, [resendCooldown]);
+  }, [resendCooldown, resendTrigger]);
 
   useEffect(() => {
     if (countdown <= 0) return;
@@ -112,6 +113,7 @@ export default function OtpInput({
             autoComplete="one-time-code"
             pattern="[0-9]*"
             maxLength={1}
+            aria-label={`Verification digit ${index + 1} of ${length}`}
             value={digit}
             onChange={(e) => handleChange(index, e.target.value)}
             onKeyDown={(e) => handleKeyDown(index, e)}

@@ -2,8 +2,19 @@ import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { env } from './config/env.js';
-import { authRoutes } from './routes/authRoutes.js';
 import { pool } from './config/database.js';
+import { authRoutes } from './routes/authRoutes.js';
+import { referenceRoutes } from './routes/referenceRoutes.js';
+import { profileRoutes } from './routes/profileRoutes.js';
+import { studioRoutes } from './routes/studioRoutes.js';
+import { jamRoutes } from './routes/jamRoutes.js';
+import { tutorRoutes } from './routes/tutorRoutes.js';
+import { bandRoutes } from './routes/bandRoutes.js';
+import { cafeRoutes } from './routes/cafeRoutes.js';
+import { paymentRoutes } from './routes/paymentRoutes.js';
+import { reviewRoutes } from './routes/reviewRoutes.js';
+import { notificationRoutes } from './routes/notificationRoutes.js';
+import { uploadRoutes } from './routes/uploadRoutes.js';
 
 export function createApp() {
   const app = express();
@@ -30,8 +41,19 @@ export function createApp() {
   );
 
   app.use(cookieParser());
-  app.use(express.json());
+  app.use(
+    express.json({
+      verify: (req, _res, buf) => {
+        if (req.originalUrl?.startsWith('/api/payments/webhook')) {
+          req.rawBody = buf.toString('utf8');
+        }
+      },
+    })
+  );
   app.use(express.urlencoded({ extended: true }));
+
+  // Serve uploaded media files
+  app.use('/uploads', express.static(env.UPLOAD_DIR));
 
   // Health check
   app.get(['/health', '/api/health'], async (_req, res) => {
@@ -53,8 +75,19 @@ export function createApp() {
     }
   });
 
-  // Auth Routes
+  // Core API Routes
   app.use('/api/auth', authRoutes);
+  app.use('/api/reference', referenceRoutes);
+  app.use('/api/profile', profileRoutes);
+  app.use('/api/studios', studioRoutes);
+  app.use('/api/jams', jamRoutes);
+  app.use('/api/tutors', tutorRoutes);
+  app.use('/api/bands', bandRoutes);
+  app.use('/api/cafes', cafeRoutes);
+  app.use('/api/payments', paymentRoutes);
+  app.use('/api/reviews', reviewRoutes);
+  app.use('/api/notifications', notificationRoutes);
+  app.use('/api/uploads', uploadRoutes);
 
   // 404 Handler
   app.use((_req, res) => {
@@ -69,6 +102,17 @@ export function createApp() {
 
   // Centralized Error Handler
   app.use((err, _req, res, _next) => {
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({
+        success: false,
+        error: {
+          code: 'DUPLICATE_ENTRY',
+          message: 'A record with this unique value already exists.',
+          details: {},
+        },
+      });
+    }
+
     const status = err.status || 500;
     const code = err.code || 'INTERNAL_SERVER_ERROR';
     const message = err.message || 'An unexpected error occurred. Please try again.';
@@ -91,4 +135,3 @@ export function createApp() {
 }
 
 export const app = createApp();
-

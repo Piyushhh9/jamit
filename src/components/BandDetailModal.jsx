@@ -1,152 +1,271 @@
-import React, { useState } from 'react';
-import { X, Star, MapPin, Users, Volume2, CheckCircle2, Sparkles, Calendar, Music } from 'lucide-react';
-import confetti from 'canvas-confetti';
+import React, { useState, useEffect } from 'react';
+import { X, Lock, Unlock, Send, Check, Ban, AlertCircle } from 'lucide-react';
+import { bandsApi } from '../services/apiClient';
+import { useAuth } from '../context/AuthContext';
 
-export default function BandDetailModal({ band, onClose, onPlaySample, onBookingSuccess }) {
-  const [eventType, setEventType] = useState('Private Music Gig / Club Night');
-  const [eventDate, setEventDate] = useState('Next Month');
-  const [isSubmitted, setIsSubmitted] = useState(false);
+export default function BandDetailModal({ band, onClose, onBookingSuccess, onRequireAuth }) {
+  const { user, isAuthenticated, refreshNotifications } = useAuth();
+  const [details, setDetails] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [eventType, setEventType] = useState('Live Club Night / Private Event');
+  const [eventDate, setEventDate] = useState('');
+  const [message, setMessage] = useState('');
+  const [requests, setRequests] = useState([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+
+  const loadBand = async () => {
+    if (!band?.id) return;
+    setLoading(true);
+    try {
+      const res = await bandsApi.getById(band.id);
+      const b = res.data?.band;
+      setDetails(b);
+      if (user && b && Number(user.id) === Number(b.ownerUserId)) {
+        const reqRes = await bandsApi.listContactRequests(b.id);
+        setRequests(reqRes.data?.requests || []);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadBand();
+  }, [band?.id, user?.id]);
+
+  useEffect(() => {
+    if (!band) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose?.();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [band, onClose]);
 
   if (!band) return null;
+  const b = details || band;
+  const isOwner = user && Number(user.id) === Number(b.ownerUserId);
 
-  const handleSubmitInquiry = () => {
-    setIsSubmitted(true);
+  const handleSendRequest = async (e) => {
+    e.preventDefault();
+    if (!isAuthenticated) {
+      onRequireAuth?.();
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
     try {
-      confetti({ particleCount: 70, spread: 60, origin: { y: 0.6 }, colors: ['#dfa06e', '#f6f2ec'] });
-    } catch (e) {}
+      await bandsApi.sendContactRequest(b.id, { eventType, eventDate: eventDate || null, message });
+      setNotice('Contact request sent! Private contact details unlock once the band approves.');
+      setMessage('');
+      await loadBand();
+    } catch (err) {
+      setError(err.message || 'Could not send contact request');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-    setTimeout(() => {
-      onBookingSuccess?.({
-        title: `Live Gig Booking with ${band.name}`,
-        amount: `₹${band.pricePerEvent.toLocaleString('en-IN')}`,
-        eventType: eventType
-      });
-    }, 1200);
+  const handleReviewRequest = async (reqId, decision) => {
+    setError(null);
+    try {
+      await bandsApi.reviewContactRequest(b.id, reqId, decision);
+      await loadBand();
+      await refreshNotifications();
+      onBookingSuccess?.({ title: `Band contact request ${decision}ed` });
+    } catch (err) {
+      setError(err.message);
+    }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
-      <div 
-        className="relative w-full max-w-2xl glass-modal rounded-3xl overflow-hidden border border-white/10 shadow-2xl p-6 sm:p-8 text-left my-8"
+    <div
+      role="dialog"
+      aria-modal="true"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6 overflow-y-auto bg-black/80 backdrop-blur-md"
+    >
+      <div
+        className="relative w-full max-w-2xl glass-modal rounded-3xl overflow-hidden border border-white/10 shadow-2xl p-6 sm:p-8 text-left my-8 max-h-[88vh] overflow-y-auto custom-scrollbar"
         onClick={(e) => e.stopPropagation()}
       >
         <button
+          type="button"
+          aria-label="Close modal"
           onClick={onClose}
-          className="absolute top-4 right-4 z-20 w-10 h-10 rounded-full bg-black/60 hover:bg-[#261f19] border border-white/15 text-white flex items-center justify-center transition-all cursor-pointer shadow-lg"
+          className="absolute top-4 right-4 z-20 w-10 h-10 rounded-full bg-black/60 hover:bg-[#261f19] border border-white/15 text-white flex items-center justify-center cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
-        {isSubmitted ? (
-          <div className="text-center py-8 space-y-4">
-            <div className="w-16 h-16 rounded-full bg-[#dfa06e] text-[#090807] flex items-center justify-center mx-auto shadow-xl">
-              <CheckCircle2 className="w-8 h-8" />
-            </div>
-            <h3 className="text-2xl font-extrabold text-[#f6f2ec]">
-              Band Booking Inquiry Sent!
-            </h3>
-            <p className="text-sm text-[#b5aba0] max-w-md mx-auto">
-              {band.name}'s band manager has received your gig request. You'll receive their performance rider & technical specs shortly.
-            </p>
-            <button
-              onClick={onClose}
-              className="mt-4 px-8 py-2.5 rounded-full bg-[#dfa06e] text-[#090807] font-semibold text-xs hover:bg-[#e8b082] cursor-pointer"
-            >
-              Done
-            </button>
-          </div>
+        {loading ? (
+          <div className="py-12 text-center text-xs text-[#b5aba0]">Loading band profile…</div>
         ) : (
           <div className="space-y-6">
-            
-            {/* Band Image & Header */}
             <div className="relative aspect-[16/9] rounded-2xl overflow-hidden bg-[#14110e]">
-              <img src={band.image} alt={band.name} className="w-full h-full object-cover" />
+              <img
+                src={b.image || 'https://images.unsplash.com/photo-1465847899084-d164df4dedc6?q=80&w=1200&auto=format&fit=crop'}
+                alt={b.name}
+                className="w-full h-full object-cover"
+              />
               <div className="absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
-              
-              <div className="absolute bottom-4 left-4 right-4 flex items-end justify-between">
-                <div>
-                  <h2 className="text-2xl font-bold text-white">{band.name}</h2>
-                  <p className="text-xs text-[#dfa06e] mt-0.5">{band.tagline}</p>
-                </div>
-
-                {band.audioTitle && onPlaySample && (
-                  <button
-                    onClick={() => onPlaySample({
-                      title: band.audioTitle,
-                      artist: band.name,
-                      type: 'Live Band Demo'
-                    })}
-                    className="flex items-center gap-1.5 bg-[#dfa06e] text-[#090807] px-3 py-1.5 rounded-full text-xs font-bold shadow-lg hover:scale-105 transition-transform cursor-pointer"
-                  >
-                    <Volume2 className="w-3.5 h-3.5" />
-                    <span>Play Live Demo</span>
-                  </button>
-                )}
+              <div className="absolute bottom-4 left-4 right-4">
+                <h2 className="text-2xl font-bold text-white">{b.name}</h2>
+                <p className="text-xs text-[#dfa06e] mt-0.5">{b.tagline || b.genre} • {b.location}</p>
               </div>
             </div>
 
-            {/* Band Meta */}
             <div className="grid grid-cols-3 gap-3 text-center">
               <div className="p-3 rounded-2xl bg-[#14110e] border border-white/5">
                 <span className="text-[10px] uppercase text-[#787067] block">Members</span>
-                <span className="text-sm font-bold text-[#f6f2ec]">{band.members}-Piece</span>
+                <span className="text-sm font-bold text-[#f6f2ec]">{b.members}-Piece</span>
               </div>
               <div className="p-3 rounded-2xl bg-[#14110e] border border-white/5">
                 <span className="text-[10px] uppercase text-[#787067] block">Rating</span>
-                <span className="text-sm font-bold text-[#dfa06e]">★ {band.rating}</span>
+                <span className="text-sm font-bold text-[#dfa06e]">★ {b.rating || 0}</span>
               </div>
               <div className="p-3 rounded-2xl bg-[#14110e] border border-white/5">
                 <span className="text-[10px] uppercase text-[#787067] block">Gigs Played</span>
-                <span className="text-sm font-bold text-[#f6f2ec]">{band.eventsPlayed}+</span>
+                <span className="text-sm font-bold text-[#f6f2ec]">{b.eventsPlayed}+</span>
               </div>
             </div>
 
-            {/* Member Roster & Bio */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#787067] mb-2">Band Lineup</h4>
-              <div className="flex flex-wrap gap-2">
-                {band.memberList?.map((mem, idx) => (
-                  <span key={idx} className="text-xs bg-[#14110e] border border-white/10 px-3 py-1 rounded-xl text-[#b5aba0]">
-                    {mem}
-                  </span>
-                ))}
-              </div>
-            </div>
+            <p className="text-xs text-[#b5aba0] leading-relaxed">{b.description}</p>
 
-            {/* Setlist Samples */}
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-[#787067] mb-2">Popular Setlist Tracks</h4>
-              <div className="flex flex-wrap gap-2">
-                {band.setlist?.map((track, idx) => (
-                  <span key={idx} className="text-xs bg-white/5 border border-white/5 px-2.5 py-1 rounded-lg text-[#dfa06e]">
-                    🎵 {track}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Event Booking Rate & Form */}
-            <div className="pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-4">
+            {b.membersList?.length > 0 && (
               <div>
-                <span className="text-xs text-[#787067] block">Standard Gig Fee</span>
-                <span className="text-2xl font-extrabold text-[#dfa06e]">
-                  ₹{band.pricePerEvent.toLocaleString('en-IN')}
-                </span>
-                <span className="text-xs text-[#787067]"> / event</span>
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#787067] mb-2">Band Members</h4>
+                <div className="flex flex-wrap gap-2">
+                  {b.membersList.map((m) => (
+                    <span key={m.id} className="text-xs bg-[#14110e] border border-white/10 px-3 py-1 rounded-xl text-[#b5aba0]">
+                      {m.memberName} ({m.memberRole})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Privacy-Gated Contact Section */}
+            <div className="p-4 rounded-2xl bg-[#14110e] border border-[#dfa06e]/25 space-y-3 text-xs">
+              <div className="flex items-center gap-2 font-bold text-[#dfa06e]">
+                {b.contactAuthorized ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                <span>Band Contact Information</span>
               </div>
 
-              <button
-                onClick={handleSubmitInquiry}
-                className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-gradient-to-r from-[#e8b082] to-[#dfa06e] hover:brightness-110 text-[#090807] font-bold text-sm shadow-xl shadow-[#dfa06e]/20 flex items-center justify-center gap-2 cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                <span>Book Band for Event</span>
-              </button>
+              {b.contactAuthorized && b.privateContact ? (
+                <div className="space-y-1 text-[#f6f2ec]">
+                  {b.privateContact.email && <p>Email: <strong>{b.privateContact.email}</strong></p>}
+                  {b.privateContact.phone && <p>Phone: <strong>{b.privateContact.phone}</strong></p>}
+                </div>
+              ) : (
+                <p className="text-[#b5aba0]">
+                  Private contact details are protected and hidden until the band explicitly approves your contact request.
+                  {b.myContactRequest && (
+                    <span className="block mt-1 text-[#dfa06e]">
+                      Your current request status: <strong className="uppercase">{b.myContactRequest.requestStatus}</strong>
+                    </span>
+                  )}
+                </p>
+              )}
             </div>
 
+            {error && (
+              <div className="p-3 rounded-2xl bg-red-950/30 border border-red-500/30 flex items-start gap-2 text-xs text-red-300">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{error}</span>
+              </div>
+            )}
+
+            {notice && (
+              <div className="p-3 rounded-2xl bg-emerald-950/30 border border-emerald-500/30 text-xs text-emerald-300">
+                {notice}
+              </div>
+            )}
+
+            {!isOwner && !b.contactAuthorized && (
+              <form onSubmit={handleSendRequest} className="space-y-3 pt-2 border-t border-white/10">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#787067]">Send Contact Request</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={eventType}
+                    onChange={(e) => setEventType(e.target.value)}
+                    placeholder="Event type"
+                    className="bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                  />
+                  <input
+                    type="date"
+                    value={eventDate}
+                    onChange={(e) => setEventDate(e.target.value)}
+                    className="bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                  />
+                </div>
+                <textarea
+                  rows={2}
+                  required
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                  placeholder="Share venue, timing, and event details to request band contact..."
+                  className="w-full bg-[#14110e] border border-white/10 rounded-2xl px-4 py-2.5 text-xs text-[#f6f2ec]"
+                />
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-3 rounded-full bg-gradient-to-r from-[#e8b082] to-[#dfa06e] text-[#090807] font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{submitting ? 'Sending…' : 'Request Band Contact Info'}</span>
+                </button>
+              </form>
+            )}
+
+            {isOwner && (
+              <div className="space-y-3 pt-4 border-t border-white/10">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-[#dfa06e]">
+                  Incoming Contact Requests ({requests.length})
+                </h4>
+                {requests.length === 0 ? (
+                  <p className="text-xs text-[#787067]">No contact requests yet.</p>
+                ) : (
+                  requests.map((r) => (
+                    <div key={r.id} className="p-3 rounded-2xl bg-[#14110e] border border-white/10 flex items-center justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-bold text-[#f6f2ec]">
+                          {r.requesterName} (@{r.requesterUsername}) • {r.eventType}
+                        </p>
+                        <p className="text-[#b5aba0] mt-0.5">{r.message}</p>
+                      </div>
+                      {r.requestStatus === 'pending' ? (
+                        <div className="flex gap-1.5 shrink-0">
+                          <button
+                            onClick={() => handleReviewRequest(r.id, 'approve')}
+                            className="px-3 py-1.5 rounded-full bg-emerald-500/20 text-emerald-300 font-semibold cursor-pointer flex items-center gap-1"
+                          >
+                            <Check className="w-3 h-3" /> Approve
+                          </button>
+                          <button
+                            onClick={() => handleReviewRequest(r.id, 'reject')}
+                            className="px-3 py-1.5 rounded-full bg-red-500/20 text-red-300 font-semibold cursor-pointer flex items-center gap-1"
+                          >
+                            <Ban className="w-3 h-3" /> Reject
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] uppercase text-[#dfa06e] font-bold">{r.requestStatus}</span>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
           </div>
         )}
-
       </div>
     </div>
   );

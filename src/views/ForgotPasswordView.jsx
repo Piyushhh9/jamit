@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import OtpInput from '../components/auth/OtpInput';
+import { maskEmail } from '../utils/maskEmail';
 
 export default function ForgotPasswordView({ onNavigate, onSuccess }) {
   const { forgotPassword, resetPassword, resendOtp } = useAuth();
@@ -16,35 +17,40 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
   // Steps: 'request' | 'verify_and_reset' | 'success'
   const [step, setStep] = useState('request');
 
-  const [identifier, setIdentifier] = useState('');
+  const [email, setEmail] = useState('');
+  const [maskedEmail, setMaskedEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [resendCooldown, setResendCooldown] = useState(30);
+  const [resendTrigger, setResendTrigger] = useState(0);
 
   // Status
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState(null);
   const [infoMessage, setInfoMessage] = useState(null);
 
-  // 1. Request Reset Code
+  // 1. Request Reset Code (Email-Only)
   const handleRequestReset = async (e) => {
     e.preventDefault();
     setError(null);
     setInfoMessage(null);
 
-    if (!identifier.trim()) {
-      setError('Please enter your registered email address or mobile number.');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setError('Please enter your registered email address.');
       return;
     }
 
     setIsLoading(true);
     try {
-      const res = await forgotPassword(identifier.trim());
+      const res = await forgotPassword(cleanEmail);
       setResendCooldown(res.data?.resendIn || 30);
+      setMaskedEmail(res.data?.maskedEmail || maskEmail(cleanEmail));
+      setResendTrigger((c) => c + 1);
       setStep('verify_and_reset');
-      setInfoMessage(res.message || 'If an account exists, a 6-digit recovery code has been sent.');
+      setInfoMessage(res.message || 'If an account exists with this email, a 6-digit recovery code has been sent.');
     } catch (err) {
       setError(err.message || 'Unable to process recovery request.');
     } finally {
@@ -74,7 +80,7 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
 
     setIsLoading(true);
     try {
-      const user = await resetPassword(identifier.trim(), otpCode, newPassword, confirmPassword);
+      const user = await resetPassword(email.trim().toLowerCase(), otpCode, newPassword, confirmPassword);
       setStep('success');
       if (onSuccess) {
         onSuccess(user, 'Password reset successful! You are signed in.');
@@ -89,13 +95,16 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
   // 3. Resend Reset Code
   const handleResend = async () => {
     setError(null);
+    setInfoMessage(null);
     setIsLoading(true);
     try {
-      const res = await resendOtp(identifier.trim(), 'password_reset');
+      const cleanEmail = email.trim().toLowerCase();
+      const res = await resendOtp({ identifier: cleanEmail, email: cleanEmail, purpose: 'PASSWORD_RESET' });
       setResendCooldown(res.data?.resendIn || 30);
-      setInfoMessage('A fresh recovery code has been dispatched.');
+      setResendTrigger((c) => c + 1);
+      setInfoMessage('A fresh 6-digit recovery code has been sent to your email.');
     } catch (err) {
-      setError(err.message || 'Failed to resend code.');
+      setError(err.message || 'Failed to resend recovery email.');
     } finally {
       setIsLoading(false);
     }
@@ -142,26 +151,27 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
 
         {/* Step 1: Request Reset Code */}
         {step === 'request' && (
-          <form onSubmit={handleRequestReset} className="space-y-4">
+          <form onSubmit={handleRequestReset} noValidate className="space-y-4">
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[#b5aba0]">
-                Account Email or Mobile Number
+              <label htmlFor="forgot-email" className="text-xs font-medium text-[#b5aba0] block">
+                Registered Email Address
               </label>
               <input
-                type="text"
-                value={identifier}
+                id="forgot-email"
+                type="email"
+                value={email}
                 onChange={(e) => {
-                  setIdentifier(e.target.value);
+                  setEmail(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="name@example.com or +919876543210"
-                className="w-full bg-[#14110e] border border-white/10 focus:border-[#dfa06e] focus:ring-2 focus:ring-[#dfa06e]/20 rounded-2xl px-4 py-3 text-sm text-[#f6f2ec] placeholder-[#787067] outline-none transition-all"
+                placeholder="name@example.com"
+                className="jammit-input"
                 disabled={isLoading}
                 autoFocus
                 required
               />
               <p className="text-[11px] text-[#787067]">
-                We will deliver a 6-digit verification code to confirm ownership.
+                We will email a 6-digit verification code (valid for 5 minutes) to confirm account ownership.
               </p>
             </div>
 
@@ -170,18 +180,18 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
               disabled={isLoading}
               className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#e8b082] to-[#dfa06e] hover:brightness-110 text-[#090807] font-bold text-sm transition-all shadow-lg shadow-[#dfa06e]/15 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
-              {isLoading ? <span>Dispatching Code…</span> : <span>Send Recovery Code</span>}
+              {isLoading ? <span>Sending Recovery Email…</span> : <span>Send Recovery Email OTP</span>}
             </button>
           </form>
         )}
 
         {/* Step 2: OTP + New Password Form */}
         {step === 'verify_and_reset' && (
-          <form onSubmit={handleResetSubmit} className="space-y-5">
+          <form onSubmit={handleResetSubmit} noValidate className="space-y-5">
             <div className="text-center space-y-1">
-              <span className="text-[11px] uppercase tracking-wider text-[#dfa06e] font-semibold">Enter 6-Digit Code</span>
+              <span className="text-[11px] uppercase tracking-wider text-[#dfa06e] font-semibold">Enter 6-Digit Email Code</span>
               <p className="text-xs text-[#b5aba0]">
-                Sent to: <strong className="text-[#f6f2ec]">{identifier}</strong>
+                Sent to: <strong className="text-[#f6f2ec] font-mono">{maskedEmail || maskEmail(email)}</strong>
               </p>
             </div>
 
@@ -194,17 +204,19 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
                 if (error) setError(null);
               }}
               resendCooldown={resendCooldown}
+              resendTrigger={resendTrigger}
               onResend={handleResend}
               isLoading={isLoading}
             />
 
             {/* New Password Input */}
             <div className="space-y-1.5 pt-2">
-              <label className="text-xs font-medium text-[#b5aba0]">
+              <label htmlFor="reset-new-password" className="text-xs font-medium text-[#b5aba0] block">
                 New Password
               </label>
               <div className="relative">
                 <input
+                  id="reset-new-password"
                   type={showPassword ? 'text' : 'password'}
                   value={newPassword}
                   onChange={(e) => {
@@ -212,14 +224,15 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
                     if (error) setError(null);
                   }}
                   placeholder="Min. 8 characters"
-                  className="w-full bg-[#14110e] border border-white/10 focus:border-[#dfa06e] focus:ring-2 focus:ring-[#dfa06e]/20 rounded-2xl px-4 py-3 pr-11 text-sm text-[#f6f2ec] placeholder-[#787067] outline-none transition-all"
+                  className="jammit-input pr-11"
                   disabled={isLoading}
                   required
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? 'Hide password' : 'Show password'}
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#787067] hover:text-[#b5aba0] p-1"
+                  className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[#787067] hover:text-[#b5aba0] p-1 cursor-pointer"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -228,10 +241,11 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
 
             {/* Confirm New Password */}
             <div className="space-y-1.5">
-              <label className="text-xs font-medium text-[#b5aba0]">
+              <label htmlFor="reset-confirm-password" className="text-xs font-medium text-[#b5aba0] block">
                 Confirm New Password
               </label>
               <input
+                id="reset-confirm-password"
                 type={showPassword ? 'text' : 'password'}
                 value={confirmPassword}
                 onChange={(e) => {
@@ -239,7 +253,7 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
                   if (error) setError(null);
                 }}
                 placeholder="Repeat new password"
-                className="w-full bg-[#14110e] border border-white/10 focus:border-[#dfa06e] focus:ring-2 focus:ring-[#dfa06e]/20 rounded-2xl px-4 py-3 text-sm text-[#f6f2ec] placeholder-[#787067] outline-none transition-all"
+                className="jammit-input"
                 disabled={isLoading}
                 required
               />
@@ -263,7 +277,7 @@ export default function ForgotPasswordView({ onNavigate, onSuccess }) {
                 }}
                 className="text-xs text-[#787067] hover:text-[#b5aba0] transition-colors cursor-pointer"
               >
-                ← Back to change contact
+                ← Back to change email
               </button>
             </div>
           </form>

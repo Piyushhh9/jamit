@@ -5,7 +5,10 @@ import { authRateLimiter, otpRequestLimiter } from '../middleware/rateLimitMiddl
 
 export const authRoutes = Router();
 
-// Registration
+// Availability check
+authRoutes.get('/check-availability', authController.checkAvailability);
+
+// Registration (pending until OTP verified)
 authRoutes.post('/register', authRateLimiter, authController.register);
 authRoutes.post('/verify-registration-otp', authRateLimiter, authController.verifyRegistrationOtp);
 
@@ -23,7 +26,13 @@ authRoutes.post('/reset-password', authRateLimiter, authController.resetPassword
 // OTP Resend
 authRoutes.post('/resend-otp', otpRequestLimiter, authController.resendOtp);
 
-// Authenticated Session
+// Account Reactivation
+authRoutes.post('/reactivate', authRateLimiter, authController.reactivateAccount);
+
+// Authenticated Session & Account Security
 authRoutes.get('/me', authenticate, authController.me);
 authRoutes.post('/logout', authenticate, authController.logout);
-
+authRoutes.post('/logout-all', authenticate, authController.logoutAll);
+authRoutes.get('/sessions', authenticate, authController.listSessions);
+authRoutes.delete('/sessions/:sessionId', authenticate, authController.revokeSession);
+authRoutes.post('/deactivate', authenticate, authController.deactivateAccount);

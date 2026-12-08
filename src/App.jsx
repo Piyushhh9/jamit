@@ -15,23 +15,30 @@ import HomeView from './views/HomeView';
 import JamView from './views/JamView';
 import StudioView from './views/StudioView';
 import LearnView from './views/LearnView';
+import BandsView from './views/BandsView';
+import CafesView from './views/CafesView';
 import ProfileView from './views/ProfileView';
+import ProfileCompletionView from './views/ProfileCompletionView';
+import NotificationsView from './views/NotificationsView';
 import AllStudiosView from './views/AllStudiosView';
 
-// Auth Views
 import LoginView from './views/LoginView';
 import RegisterView from './views/RegisterView';
 import ForgotPasswordView from './views/ForgotPasswordView';
 import { AuthProvider, useAuth } from './context/AuthContext';
 
-import { LOCATIONS, STUDIOS, JAMS, CURRENT_USER } from './data/mockData';
-
 function MainApp() {
-  const [activeTab, setActiveTab] = useState('home'); // 'home' | 'jam' | 'studio' | 'learn' | 'profile' | 'all-studios' | 'login' | 'register' | 'forgot-password'
-  const [selectedCity, setSelectedCity] = useState(LOCATIONS[0]);
-  const { user, isAuthenticated } = useAuth();
-  
-  // Modals state
+  const [activeTab, setActiveTab] = useState('home');
+  const [selectedCity, setSelectedCity] = useState({
+    id: 1,
+    name: 'Pune',
+    slug: 'pune',
+    state: 'Maharashtra',
+    isActive: true,
+    isComingSoon: false,
+  });
+  const { isAuthenticated } = useAuth();
+
   const [selectedStudio, setSelectedStudio] = useState(null);
   const [selectedJam, setSelectedJam] = useState(null);
   const [selectedBand, setSelectedBand] = useState(null);
@@ -40,25 +47,12 @@ function MainApp() {
   const [isCreateJamOpen, setIsCreateJamOpen] = useState(false);
   const [isSearchOpen, setIsSearchOpen] = useState(false);
 
-  // Audio Bar state
-  const [currentAudioTrack, setCurrentAudioTrack] = useState({
-    title: 'Studio 101 Live Room Acoustic Test',
-    artist: 'Studio 101 Acoustic Lab',
-    type: 'Studio Acoustic Profile'
-  });
-
-  // Toast state
+  const [currentAudioTrack, setCurrentAudioTrack] = useState(null);
   const [toast, setToast] = useState(null);
 
   const showToast = (title, message) => {
     setToast({ title, message });
-    setTimeout(() => {
-      setToast(null);
-    }, 4500);
-  };
-
-  const handlePlaySample = (track) => {
-    setCurrentAudioTrack(track);
+    setTimeout(() => setToast(null), 4500);
   };
 
   const handleBookingSuccess = (bookingInfo) => {
@@ -66,45 +60,49 @@ function MainApp() {
     setSelectedBand(null);
     setSelectedCafe(null);
     setSelectedTutor(null);
-    showToast('Reservation Locked In! 🎸', `${bookingInfo.studioName || bookingInfo.title} has been added to your profile.`);
+    showToast('Confirmed! 🎸', `${bookingInfo.studioName || bookingInfo.title} updated.`);
   };
 
   const handleJamRsvpSuccess = (rsvpInfo) => {
-    setSelectedJam(null);
-    showToast('Jam RSVP Confirmed! 🥁', `You joined ${rsvpInfo.jamTitle} as ${rsvpInfo.instrument}.`);
+    showToast('Jam Request Sent! 🥁', `Your application for ${rsvpInfo.jamTitle} was submitted.`);
   };
 
   const handleCreateJamSuccess = (newJam) => {
-    JAMS.unshift(newJam);
-    showToast('Jam Broadcast Live! ⚡', `Your jam call "${newJam.title}" is now open for musicians.`);
+    showToast('Jam Published Live! ⚡', `"${newJam?.title || 'Your jam'}" is now open in Pune.`);
     setActiveTab('studio');
   };
 
-  const handleAuthSuccess = (authenticatedUser, message = 'Authenticated successfully! 🎸') => {
+  const handleAuthSuccess = (_user, message = 'Authenticated successfully! 🎸', nextTab = 'home') => {
     showToast('Welcome to Jammit! 🎸', message);
-    setActiveTab('home');
+    setActiveTab(nextTab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRequireAuth = () => {
+    showToast('Sign In Required', 'Please sign in with your verified Jammit account to continue.');
+    setActiveTab('login');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleOpenHostJam = () => {
     if (!isAuthenticated) {
-      showToast('Authentication Required', 'Please sign in or create an account to host a jam session.');
-      setActiveTab('login');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      handleRequireAuth();
       return;
     }
     setIsCreateJamOpen(true);
   };
 
+  const navigateTo = (tab) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
     <div className="min-h-screen bg-[#090807] text-[#f6f2ec] flex flex-col selection:bg-[#dfa06e]/30 selection:text-white relative">
-      
-      {/* Ambient background glow & atmospheric noise texture */}
       <div className="fixed inset-0 pointer-events-none z-0 subtle-wood-gradient opacity-60" />
       <div className="fixed top-0 right-1/4 w-96 h-96 bg-[#dfa06e]/5 rounded-full blur-[140px] pointer-events-none" />
       <div className="fixed bottom-1/4 left-10 w-80 h-80 bg-[#342419]/20 rounded-full blur-[120px] pointer-events-none" />
 
-      {/* Main Apple-style Sticky Navbar */}
       <Navbar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
@@ -114,29 +112,27 @@ function MainApp() {
         onOpenCreateJam={handleOpenHostJam}
       />
 
-      {/* Main Body Page Views */}
       <main className="flex-1 relative z-10">
         {activeTab === 'home' && (
           <HomeView
-            onNavigate={(tab) => {
-              setActiveTab(tab);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
+            onNavigate={navigateTo}
             onSelectStudio={setSelectedStudio}
             onSelectJam={setSelectedJam}
             onSelectBand={setSelectedBand}
             onSelectCafe={setSelectedCafe}
-            onPlaySample={handlePlaySample}
+            onPlaySample={setCurrentAudioTrack}
             selectedCity={selectedCity}
+            onOpenCreateJam={handleOpenHostJam}
           />
         )}
 
         {activeTab === 'jam' && (
           <JamView
             onSelectStudio={setSelectedStudio}
-            onPlaySample={handlePlaySample}
+            onPlaySample={setCurrentAudioTrack}
             selectedCity={selectedCity}
             setSelectedCity={setSelectedCity}
+            onRequireAuth={handleRequireAuth}
           />
         )}
 
@@ -145,84 +141,77 @@ function MainApp() {
             onSelectJam={setSelectedJam}
             onOpenCreateJam={handleOpenHostJam}
             selectedCity={selectedCity}
-            setSelectedCity={setSelectedCity}
           />
         )}
 
         {activeTab === 'learn' && (
           <LearnView
             onSelectTutor={setSelectedTutor}
+            selectedCity={selectedCity}
+            onRequireAuth={handleRequireAuth}
+          />
+        )}
+
+        {activeTab === 'bands' && (
+          <BandsView
+            onSelectBand={setSelectedBand}
+            onPlaySample={setCurrentAudioTrack}
+            selectedCity={selectedCity}
+            onRequireAuth={handleRequireAuth}
+          />
+        )}
+
+        {activeTab === 'cafes' && (
+          <CafesView
+            onSelectCafe={setSelectedCafe}
+            selectedCity={selectedCity}
+            onRequireAuth={handleRequireAuth}
           />
         )}
 
         {activeTab === 'profile' && (
           <ProfileView
-            onSelectStudio={setSelectedStudio}
-            onSelectBand={setSelectedBand}
             onSelectJam={setSelectedJam}
-            onPlaySample={handlePlaySample}
-            onNavigate={setActiveTab}
+            onNavigate={navigateTo}
           />
         )}
 
+        {activeTab === 'complete-profile' && (
+          <ProfileCompletionView
+            onComplete={() => {
+              showToast('Profile Complete! 🎸', 'Welcome to the Jammit Pune community.');
+              navigateTo('home');
+            }}
+            onNavigate={navigateTo}
+          />
+        )}
+
+        {activeTab === 'notifications' && <NotificationsView />}
+
         {activeTab === 'all-studios' && (
           <AllStudiosView
-            onBack={() => {
-              setActiveTab('home');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
+            onBack={() => navigateTo('home')}
             onSelectStudio={setSelectedStudio}
-            onPlaySample={handlePlaySample}
+            onPlaySample={setCurrentAudioTrack}
             selectedCity={selectedCity}
             setSelectedCity={setSelectedCity}
           />
         )}
 
-        {/* Authentication Views */}
-        {activeTab === 'login' && (
-          <LoginView
-            onNavigate={(tab) => {
-              setActiveTab(tab);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onSuccess={handleAuthSuccess}
-          />
-        )}
-
-        {activeTab === 'register' && (
-          <RegisterView
-            onNavigate={(tab) => {
-              setActiveTab(tab);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onSuccess={handleAuthSuccess}
-          />
-        )}
-
-        {activeTab === 'forgot-password' && (
-          <ForgotPasswordView
-            onNavigate={(tab) => {
-              setActiveTab(tab);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onSuccess={handleAuthSuccess}
-          />
-        )}
+        {activeTab === 'login' && <LoginView onNavigate={navigateTo} onSuccess={handleAuthSuccess} />}
+        {activeTab === 'register' && <RegisterView onNavigate={navigateTo} onSuccess={handleAuthSuccess} />}
+        {activeTab === 'forgot-password' && <ForgotPasswordView onNavigate={navigateTo} onSuccess={handleAuthSuccess} />}
       </main>
 
-      {/* Minimalist Apple-style Footer */}
-      <Footer onNavClick={(tab) => {
-        setActiveTab(tab);
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }} />
+      <Footer onNavClick={navigateTo} />
 
-      {/* Interactive Detail & Booking Modals */}
       {selectedStudio && (
         <StudioDetailModal
           studio={selectedStudio}
           onClose={() => setSelectedStudio(null)}
-          onPlaySample={handlePlaySample}
+          onPlaySample={setCurrentAudioTrack}
           onBookingSuccess={handleBookingSuccess}
+          onRequireAuth={handleRequireAuth}
         />
       )}
 
@@ -231,6 +220,7 @@ function MainApp() {
           jam={selectedJam}
           onClose={() => setSelectedJam(null)}
           onRsvpSuccess={handleJamRsvpSuccess}
+          onRequireAuth={handleRequireAuth}
         />
       )}
 
@@ -238,8 +228,8 @@ function MainApp() {
         <BandDetailModal
           band={selectedBand}
           onClose={() => setSelectedBand(null)}
-          onPlaySample={handlePlaySample}
           onBookingSuccess={handleBookingSuccess}
+          onRequireAuth={handleRequireAuth}
         />
       )}
 
@@ -248,6 +238,7 @@ function MainApp() {
           cafe={selectedCafe}
           onClose={() => setSelectedCafe(null)}
           onBookingSuccess={handleBookingSuccess}
+          onRequireAuth={handleRequireAuth}
         />
       )}
 
@@ -256,6 +247,7 @@ function MainApp() {
           tutor={selectedTutor}
           onClose={() => setSelectedTutor(null)}
           onBookingSuccess={handleBookingSuccess}
+          onRequireAuth={handleRequireAuth}
         />
       )}
 
@@ -279,22 +271,11 @@ function MainApp() {
         />
       )}
 
-      {/* Persistent Audio Preview Bar */}
       {currentAudioTrack && (
-        <AudioPlayerBar
-          currentTrack={currentAudioTrack}
-          onClose={() => setCurrentAudioTrack(null)}
-        />
+        <AudioPlayerBar currentTrack={currentAudioTrack} onClose={() => setCurrentAudioTrack(null)} />
       )}
 
-      {/* Toast Alert */}
-      {toast && (
-        <Toast
-          toast={toast}
-          onClose={() => setToast(null)}
-        />
-      )}
-
+      {toast && <Toast toast={toast} onClose={() => setToast(null)} />}
     </div>
   );
 }

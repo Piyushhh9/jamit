@@ -2,9 +2,10 @@
 
 @layer base {
   :root {
+    color-scheme: dark;
     --font-heading: 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
     --font-sans: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
-    
+
     /* Luxury Dark Wooden & Noir Palette */
     --color-bg-base: #090807;
     --color-bg-surface: #14110e;
@@ -20,6 +21,10 @@
     --color-text-muted: #787067;
     --color-border-subtle: rgba(255, 255, 255, 0.08);
     --color-border-warm: rgba(223, 160, 110, 0.2);
+  }
+
+  html {
+    color-scheme: dark;
   }
 
   body {
@@ -40,6 +45,73 @@
     display: flex;
     flex-direction: column;
   }
+
+  /* Ensure native form controls & dropdown options remain legible in dark theme */
+  select {
+    color-scheme: dark;
+  }
+
+  select option,
+  select optgroup {
+    background-color: #14110e;
+    color: #f6f2ec;
+  }
+
+  select option:disabled {
+    color: #787067;
+  }
+
+  input[type="date"],
+  input[type="time"],
+  input[type="datetime-local"] {
+    color-scheme: dark;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator,
+  input[type="time"]::-webkit-calendar-picker-indicator {
+    filter: brightness(0) saturate(100%) invert(76%) sepia(32%) saturate(600%) hue-rotate(337deg) brightness(95%) contrast(90%);
+    cursor: pointer;
+    opacity: 0.9;
+  }
+
+  input[type="date"]::-webkit-calendar-picker-indicator:hover,
+  input[type="time"]::-webkit-calendar-picker-indicator:hover {
+    opacity: 1;
+  }
+
+  /* Accessible fallback styling for any native checkboxes */
+  input[type="checkbox"] {
+    accent-color: #dfa06e;
+    color-scheme: dark;
+  }
+}
+
+/* Reusable Form Field Styles */
+.jammit-input {
+  width: 100%;
+  background-color: #14110e;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 1rem;
+  padding: 0.6875rem 0.9375rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: #f6f2ec;
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.jammit-input::placeholder {
+  color: #787067;
+}
+
+.jammit-input:focus {
+  border-color: #dfa06e;
+  box-shadow: 0 0 0 3px rgba(223, 160, 110, 0.18);
+}
+
+.jammit-input[aria-invalid="true"] {
+  border-color: rgba(239, 68, 68, 0.7);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
 }
 
 /* Custom Scrollbar for sleek horizontal carousels */
