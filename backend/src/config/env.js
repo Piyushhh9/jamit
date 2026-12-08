@@ -38,7 +38,9 @@ export const env = Object.freeze({
   DB_HOST: process.env.DB_HOST || process.env.MYSQLHOST || urlDb.host || '127.0.0.1',
   DB_PORT: Number(process.env.DB_PORT || process.env.MYSQLPORT || urlDb.port || 3306),
   DB_USER: process.env.DB_USER || process.env.MYSQLUSER || urlDb.user || 'root',
-  DB_PASSWORD: process.env.DB_PASSWORD ?? process.env.MYSQLPASSWORD ?? urlDb.password ?? 'root',
+  DB_PASSWORD:
+    (process.env.DB_HOST ? process.env.DB_PASSWORD : undefined) ??
+    (process.env.MYSQLPASSWORD || urlDb.password || process.env.DB_PASSWORD || 'root'),
   DB_NAME: process.env.DB_NAME || process.env.MYSQLDATABASE || urlDb.database || 'jammit_db',
 
   // Session & JWT
