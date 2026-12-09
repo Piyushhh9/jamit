@@ -7,7 +7,7 @@ import { otpService } from '../src/services/otpService.js';
 import { otpModel } from '../src/models/otpModel.js';
 import { paymentModel } from '../src/models/paymentModel.js';
 import { OTP_PURPOSES } from '../src/services/emailOtpService.js';
-import { startSmtpTestServer } from './helpers/smtpTestServer.js';
+import { startResendTestServer } from './helpers/resendTestServer.js';
 
 async function api(path, { method = 'GET', body = null, token = null, headers = {} } = {}) {
   const server = app.listen(0);
@@ -87,8 +87,8 @@ async function createVerifiedUser({ suffix, cityId = 1 }) {
 }
 
 test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
-  const smtp = await startSmtpTestServer();
-  smtp.applyEnv();
+  const resendServer = await startResendTestServer();
+  resendServer.applyEnv();
   const tag = Date.now();
   let host;
   let musicianA;
@@ -387,7 +387,7 @@ test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
     jamReqInstId = createJam.data.data.jam.lookingFor[0].id;
 
     // Discovery distance sort
-    const listRes = await api('/api/jams?sortBy=distance&lat=18.5362&lng=73.8939');
+    const listRes = await api(`/api/jams?sortBy=distance&lat=18.5362&lng=73.8939&search=${encodeURIComponent(`KP Indie Jam ${tag}`)}`);
     assert.equal(listRes.status, 200);
     assert.ok(listRes.data.data.items.some((j) => j.id === jamId));
 
@@ -733,7 +733,7 @@ test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
     assert.equal(customJam.data.data.jam.lookingFor[0].instrument, 'Santoor');
   });
 
-  smtp.clearEnv();
-  await smtp.close();
+  resendServer.clearEnv();
+  await resendServer.close();
   await pool.end();
 });

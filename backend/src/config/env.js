@@ -59,14 +59,19 @@ export const env = Object.freeze({
   OTP_MAX_ATTEMPTS: Number(process.env.OTP_MAX_ATTEMPTS || 5),
   PENDING_REGISTRATION_EXPIRY_MINUTES: Number(process.env.PENDING_REGISTRATION_EXPIRY_MINUTES || 30),
 
-  // Email Delivery (NodeMailer SMTP — Required for Email OTP in dev & prod)
+  // Email Delivery (Resend HTTPS API — works on Railway Free Plan)
+  RESEND_API_KEY: (process.env.RESEND_API_KEY || '').trim(),
+  RESEND_FROM: (process.env.RESEND_FROM || process.env.EMAIL_FROM || 'Jammit <onboarding@resend.dev>').trim(),
+  RESEND_API_URL: (process.env.RESEND_API_URL || 'https://api.resend.com/emails').trim(),
+
+  // Notification Email / SMS fallback configuration (Notifications module only)
   EMAIL_MOCK_MODE: process.env.EMAIL_MOCK_MODE !== 'false',
   SMTP_HOST: process.env.SMTP_HOST || '',
   SMTP_PORT: Number(process.env.SMTP_PORT || 587),
   SMTP_SECURE: process.env.SMTP_SECURE === 'true',
   SMTP_USER: process.env.SMTP_USER || '',
   SMTP_PASSWORD: process.env.SMTP_PASSWORD || process.env.SMTP_PASS || '',
-  EMAIL_FROM: process.env.EMAIL_FROM || process.env.SMTP_FROM || 'Jammit <support@jammit.io>',
+  EMAIL_FROM: process.env.EMAIL_FROM || process.env.RESEND_FROM || 'Jammit <onboarding@resend.dev>',
 
   // Notification SMS Configuration (Notifications module only — NOT used for OTPs)
   SMS_MOCK_MODE: process.env.SMS_MOCK_MODE !== 'false',

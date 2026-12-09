@@ -6,7 +6,7 @@ import { otpModel } from '../src/models/otpModel.js';
 import { userModel } from '../src/models/userModel.js';
 import { otpService } from '../src/services/otpService.js';
 import { OTP_PURPOSES } from '../src/services/emailOtpService.js';
-import { startSmtpTestServer } from './helpers/smtpTestServer.js';
+import { startResendTestServer } from './helpers/resendTestServer.js';
 
 async function makeRequest(path, { method = 'GET', body = null, headers = {} } = {}) {
   const server = app.listen(0);
@@ -39,7 +39,7 @@ async function makeRequest(path, { method = 'GET', body = null, headers = {} } =
 }
 
 test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
-  const smtp = await startSmtpTestServer();
+  const resendServer = await startResendTestServer();
   const timestamp = Date.now();
   const testEmail = `musician_${timestamp}@jammit.io`;
   const testMobile = `+9198${String(timestamp).slice(-8)}`;
@@ -58,30 +58,30 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.equal(res.data.database, 'connected');
     });
 
-    await t.test('2. Unconfigured SMTP fails cleanly instead of pretending email was sent', async () => {
-      smtp.clearEnv();
+    await t.test('2. Unconfigured Resend API fails cleanly instead of pretending email was sent', async () => {
+      resendServer.clearEnv();
       const regRes = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
-          fullName: 'No SMTP Musician',
-          email: `nosmtp_${timestamp}@jammit.io`,
+          fullName: 'No Resend Musician',
+          email: `noresend_${timestamp}@jammit.io`,
           mobile: testMobile,
           password: testPassword,
           confirmPassword: testPassword,
         },
       });
       assert.equal(regRes.status, 503);
-      assert.equal(regRes.data.error.code, 'SMTP_NOT_CONFIGURED');
+      assert.equal(regRes.data.error.code, 'EMAIL_SERVICE_NOT_CONFIGURED');
 
       const forgotRes = await makeRequest('/api/auth/forgot-password', {
         method: 'POST',
-        body: { identifier: `nosmtp_${timestamp}@jammit.io` },
+        body: { identifier: `noresend_${timestamp}@jammit.io` },
       });
       assert.equal(forgotRes.status, 503);
-      assert.equal(forgotRes.data.error.code, 'SMTP_NOT_CONFIGURED');
+      assert.equal(forgotRes.data.error.code, 'EMAIL_SERVICE_NOT_CONFIGURED');
     });
 
-    smtp.applyEnv();
+    resendServer.applyEnv();
 
     await t.test('3. Registration rejects mobile-only without email and rejects mobile OTP requests', async () => {
       const regNoEmail = await makeRequest('/api/auth/register', {
@@ -111,28 +111,28 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.equal(mobForgot.data.error.code, 'INVALID_EMAIL');
     });
 
-    await t.test('4. SMTP delivery failure is handled properly without fake success', async () => {
-      smtp.setFailOnData(true);
+    await t.test('4. Resend delivery failure is handled properly without fake success', async () => {
+      resendServer.setFailMode(true);
       const res = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
-          fullName: 'SMTP Error Tester',
+          fullName: 'Resend Error Tester',
           email: testEmail,
           mobile: testMobile,
           password: testPassword,
           confirmPassword: testPassword,
         },
       });
-      smtp.setFailOnData(false);
+      resendServer.setFailMode(false);
       assert.equal(res.status, 502);
-      assert.equal(res.data.error.code, 'SMTP_SEND_FAILED');
+      assert.equal(res.data.error.code, 'EMAIL_SEND_FAILED');
 
       const [users] = await pool.execute(`SELECT id FROM users WHERE LOWER(email) = ?`, [testEmail]);
       assert.equal(users.length, 0);
     });
 
-    await t.test('5. Registration creates pending record, emails 6-digit OTP via NodeMailer, and withholds permanent account until verified', async () => {
-      smtp.clearMessages();
+    await t.test('5. Registration creates pending record, emails 6-digit OTP via Resend, and withholds permanent account until verified', async () => {
+      resendServer.clearMessages();
       const res = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
@@ -161,12 +161,12 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.ok(challenge);
       assert.equal(challenge.purpose, OTP_PURPOSES.EMAIL_VERIFICATION);
 
-      const sentEmail = smtp.getLatestEmail(testEmail);
-      assert.ok(sentEmail, 'NodeMailer must have delivered registration email over SMTP');
-      assert.match(sentEmail.raw, /JAMMIT/i);
-      assert.match(sentEmail.raw, /Valid for 5 minutes/i);
+      const sentEmail = resendServer.getLatestEmail(testEmail);
+      assert.ok(sentEmail, 'Resend must have delivered registration email over HTTPS');
+      assert.match(sentEmail.html, /JAMMIT/i);
+      assert.match(sentEmail.html, /Valid for 5 minutes/i);
 
-      capturedRegistrationOtp = smtp.extractOtpFromEmail(sentEmail);
+      capturedRegistrationOtp = resendServer.extractOtpFromEmail(sentEmail);
       assert.match(capturedRegistrationOtp, /^\d{6}$/);
       assert.notEqual(challenge.otp_hash, capturedRegistrationOtp, 'OTP must never be stored in plain text');
     });
@@ -275,7 +275,7 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
     });
 
     await t.test('12. Passwordless Email OTP login request & verification works', async () => {
-      smtp.clearMessages();
+      resendServer.clearMessages();
       const reqRes = await makeRequest('/api/auth/request-otp', {
         method: 'POST',
         body: { identifier: testEmail },
@@ -283,7 +283,7 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.equal(reqRes.status, 200);
       assert.equal(reqRes.data.data.purpose, OTP_PURPOSES.LOGIN);
 
-      const loginCode = smtp.extractOtpFromEmail(smtp.getLatestEmail(testEmail));
+      const loginCode = resendServer.extractOtpFromEmail(resendServer.getLatestEmail(testEmail));
       assert.match(loginCode, /^\d{6}$/);
 
       const verifyRes = await makeRequest('/api/auth/verify-otp', {
@@ -365,8 +365,8 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.equal(res.data.error.code, 'OTP_COOLDOWN');
     });
 
-    await t.test('16. Forgot Password sends PASSWORD_RESET Email OTP via NodeMailer, resets password, revokes prior sessions, and prevents reuse', async () => {
-      smtp.clearMessages();
+    await t.test('16. Forgot Password sends PASSWORD_RESET Email OTP via Resend, resets password, revokes prior sessions, and prevents reuse', async () => {
+      resendServer.clearMessages();
       const forgotRes = await makeRequest('/api/auth/forgot-password', {
         method: 'POST',
         body: { identifier: testEmail },
@@ -376,7 +376,7 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.match(forgotRes.data.message, /If an account exists/i);
       assert.equal(forgotRes.data.data.purpose, OTP_PURPOSES.PASSWORD_RESET);
 
-      const resetOtp = smtp.extractOtpFromEmail(smtp.getLatestEmail(testEmail));
+      const resetOtp = resendServer.extractOtpFromEmail(resendServer.getLatestEmail(testEmail));
       assert.match(resetOtp, /^\d{6}$/);
 
       // Cannot use PASSWORD_RESET OTP for LOGIN (returns 400 if no LOGIN challenge active, or 401 INVALID_OTP if another LOGIN challenge exists)
@@ -456,8 +456,8 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.equal(afterLogout.status, 401);
     });
   } finally {
-    smtp.clearEnv();
-    await smtp.close();
+    resendServer.clearEnv();
+    await resendServer.close();
     await pool.end();
   }
 });

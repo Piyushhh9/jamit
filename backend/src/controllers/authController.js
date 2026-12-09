@@ -162,8 +162,8 @@ export const authController = {
         }
       }
 
-      // Verify SMTP configuration before storing pending registration or claiming cooldown
-      emailOtpService.assertSmtpConfigured();
+      // Verify Resend email configuration before storing pending registration or claiming cooldown
+      emailOtpService.assertEmailConfigured();
 
       const passwordHash = await userModel.hashPassword(password);
       const safeAvatarStyle = avatarStyle === 'feminine' ? 'feminine' : 'masculine';
@@ -488,8 +488,8 @@ export const authController = {
       const { identifier, email } = req.body;
       const cleanEmail = otpService.normalizeEmail(email || identifier);
 
-      // Fail visibly if SMTP is not configured rather than pretending an email was sent
-      emailOtpService.assertSmtpConfigured();
+      // Fail visibly if Resend is not configured rather than pretending an email was sent
+      emailOtpService.assertEmailConfigured();
 
       const previous = await otpModel.getLatestEmailChallenge(cleanEmail, OTP_PURPOSES.PASSWORD_RESET);
       if (previous && Number(previous.seconds_since_last_sent) < env.OTP_RESEND_COOLDOWN_SECONDS) {
@@ -631,7 +631,7 @@ export const authController = {
           userId = user.id;
           recipientName = user.full_name || 'Musician';
         } else if (canonicalPurpose === OTP_PURPOSES.PASSWORD_RESET) {
-          emailOtpService.assertSmtpConfigured();
+          emailOtpService.assertEmailConfigured();
           return res.status(200).json({
             success: true,
             message: 'If an account exists with this email, a new verification code has been sent.',

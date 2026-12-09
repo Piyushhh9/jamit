@@ -1,4 +1,3 @@
-import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
 import { ApiError } from '../utils/apiError.js';
 import { otpModel } from '../models/otpModel.js';
@@ -51,16 +50,17 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function getSmtpConfig() {
-  const host = (process.env.SMTP_HOST ?? env.SMTP_HOST ?? '').trim();
-  const port = Number(process.env.SMTP_PORT ?? env.SMTP_PORT ?? 587);
-  const secureRaw = process.env.SMTP_SECURE ?? String(env.SMTP_SECURE ?? false);
-  const secure = secureRaw === 'true' || port === 465;
-  const user = (process.env.SMTP_USER ?? env.SMTP_USER ?? '').trim();
-  const password = (process.env.SMTP_PASSWORD ?? process.env.SMTP_PASS ?? env.SMTP_PASSWORD ?? '').trim();
-  const from = (process.env.EMAIL_FROM ?? process.env.SMTP_FROM ?? env.EMAIL_FROM ?? 'Jammit <noreply@jammit.io>').trim();
+function getResendConfig() {
+  const apiKey = (process.env.RESEND_API_KEY ?? env.RESEND_API_KEY ?? '').trim();
+  const from = (
+    process.env.RESEND_FROM ??
+    process.env.EMAIL_FROM ??
+    env.RESEND_FROM ??
+    'Jammit <onboarding@resend.dev>'
+  ).trim();
+  const apiUrl = (process.env.RESEND_API_URL ?? env.RESEND_API_URL ?? 'https://api.resend.com/emails').trim();
 
-  return { host, port, secure, user, password, from };
+  return { apiKey, from, apiUrl };
 }
 
 function buildOtpEmailHtml({ otp, purpose, recipientName = 'Musician', expiryMinutes = 5 }) {
@@ -130,37 +130,21 @@ export const emailOtpService = {
     return resolved;
   },
 
-  assertSmtpConfigured() {
-    const cfg = getSmtpConfig();
-    if (!cfg.host || !cfg.user || !cfg.password) {
+  assertEmailConfigured() {
+    const cfg = getResendConfig();
+    if (!cfg.apiKey) {
       throw new ApiError(
         503,
-        'Email verification service is not configured. Configure SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD on the backend server.',
-        'SMTP_NOT_CONFIGURED'
+        'Email verification service is not configured. Set RESEND_API_KEY and RESEND_FROM in environment variables.',
+        'EMAIL_SERVICE_NOT_CONFIGURED'
       );
     }
     return cfg;
   },
 
-  createTransporter(cfg) {
-    return nodemailer.createTransport({
-      host: cfg.host,
-      port: cfg.port,
-      secure: cfg.secure,
-      auth: {
-        user: cfg.user,
-        pass: cfg.password,
-      },
-      connectionTimeout: 10000,
-      greetingTimeout: 10000,
-      socketTimeout: 15000,
-    });
-  },
-
   async sendOtpEmail({ to, otp, purpose, recipientName = 'Musician', expiryMinutes = env.OTP_EXPIRY_MINUTES }) {
-    const cfg = this.assertSmtpConfigured();
+    const cfg = this.assertEmailConfigured();
     const copy = TEMPLATE_COPY[purpose] || TEMPLATE_COPY[OTP_PURPOSES.EMAIL_VERIFICATION];
-    const transporter = this.createTransporter(cfg);
 
     const text = [
       `Hi ${recipientName},`,
@@ -176,20 +160,35 @@ export const emailOtpService = {
     const html = buildOtpEmailHtml({ otp, purpose, recipientName, expiryMinutes });
 
     try {
-      const info = await transporter.sendMail({
-        from: cfg.from,
-        to,
-        subject: copy.subject,
-        text,
-        html,
+      const response = await fetch(cfg.apiUrl, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${cfg.apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: cfg.from,
+          to: [to],
+          subject: copy.subject,
+          html,
+          text,
+        }),
+        signal: AbortSignal.timeout(15000),
       });
-      return { delivered: true, messageId: info.messageId || null };
+
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const providerMsg = payload?.message || payload?.error || `HTTP ${response.status}`;
+        throw new Error(providerMsg);
+      }
+
+      return { delivered: true, messageId: payload?.id || null };
     } catch (err) {
-      console.error('[SMTP_DELIVERY_ERROR]', err.message);
+      console.error('[RESEND_DELIVERY_ERROR]', err.message);
       throw new ApiError(
         502,
-        'Failed to deliver verification email via SMTP. Please verify your email address or SMTP server configuration.',
-        'SMTP_SEND_FAILED'
+        'Failed to deliver verification email via Resend. Please check your sender domain verification and API key.',
+        'EMAIL_SEND_FAILED'
       );
     }
   },
@@ -205,8 +204,8 @@ export const emailOtpService = {
     const cleanEmail = otpService.normalizeEmail(email);
     const canonicalPurpose = this.resolvePurpose(purpose);
 
-    // Ensure SMTP is configured before generating/storing a challenge
-    this.assertSmtpConfigured();
+    // Ensure Resend is configured before generating or storing a challenge
+    this.assertEmailConfigured();
 
     const previous = await otpModel.getLatestEmailChallenge(cleanEmail, canonicalPurpose);
     if (previous && Number(previous.seconds_since_last_sent) < env.OTP_RESEND_COOLDOWN_SECONDS) {
@@ -242,10 +241,10 @@ export const emailOtpService = {
         recipientName,
         expiryMinutes,
       });
-    } catch (smtpError) {
-      // Remove unsent challenge so user isn't blocked by cooldown on retry after fixing SMTP
+    } catch (deliveryError) {
+      // Remove unsent challenge so user isn't blocked by cooldown on retry
       await otpModel.deleteEmailChallengeById(challengeId);
-      throw smtpError;
+      throw deliveryError;
     }
 
     return {
