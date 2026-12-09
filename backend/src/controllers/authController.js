@@ -90,7 +90,9 @@ export const authController = {
         city,
         avatarStyle = 'masculine',
         profilePhotoUrl,
+        autoLogin = true,
       } = req.body;
+      const shouldAutoLogin = autoLogin !== false;
 
       if (!fullName || fullName.trim().length < 2) {
         throw new ApiError(400, 'Full name must be at least 2 characters', 'VALIDATION_ERROR');
@@ -191,28 +193,34 @@ export const authController = {
           conn
         );
 
-        const session = await sessionModel.createSession(
-          {
-            userId: created.id,
-            ipAddress: req.ip,
-            userAgent: req.get('user-agent'),
-            expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
-          },
-          conn
-        );
+        let token = null;
+        if (shouldAutoLogin) {
+          const session = await sessionModel.createSession(
+            {
+              userId: created.id,
+              ipAddress: req.ip,
+              userAgent: req.get('user-agent'),
+              expiresInDays: env.SESSION_COOKIE_MAX_AGE_DAYS,
+            },
+            conn
+          );
+          token = session.token;
+        }
 
-        return { newUser: created, token: session.token };
+        return { newUser: created, token };
       });
 
-      res.cookie(env.SESSION_COOKIE_NAME, token, cookieOptions());
+      if (token) {
+        res.cookie(env.SESSION_COOKIE_NAME, token, cookieOptions());
+      }
 
       return res.status(201).json({
         success: true,
         message: 'Account created successfully',
         data: {
           user: userModel.toSafeUser(newUser),
-          token,
-          nextStep: 'complete_profile',
+          ...(token ? { token } : {}),
+          nextStep: shouldAutoLogin ? 'complete_profile' : 'login',
         },
       });
     } catch (error) {

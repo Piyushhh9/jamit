@@ -128,9 +128,9 @@ export default function RegisterView({ onNavigate, onSuccess }) {
       const result = await register(payload);
       if (result?.user) {
         if (onSuccess) {
-          onSuccess(result.user, 'Account created! Let’s complete your musician profile. 🎸', 'complete-profile');
+          onSuccess(null, 'Account created successfully! Please sign in with your email and password. 🎸', 'login');
         } else {
-          onNavigate('complete-profile');
+          onNavigate('login');
         }
       }
     } catch (err) {
@@ -453,7 +453,7 @@ export default function RegisterView({ onNavigate, onSuccess }) {
               <span>Creating Account…</span>
             ) : (
               <>
-                <span>Create Account &amp; Continue</span>
+                <span>Create Account</span>
                 <ArrowRight className="w-4 h-4" />
               </>
             )}

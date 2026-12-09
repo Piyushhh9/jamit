@@ -129,7 +129,7 @@ test('JAMMIT EMAIL & PASSWORD AUTHENTICATION TEST SUITE', async (t) => {
       sessionToken = res.data.data.token;
       sessionCookie = res.cookies.split(';')[0];
 
-      // Registration works with email + password + username without requiring a mobile number
+      // Registration with autoLogin: false creates user without auto-signing in (for login redirect flow)
       const emailOnlyRes = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
@@ -138,10 +138,14 @@ test('JAMMIT EMAIL & PASSWORD AUTHENTICATION TEST SUITE', async (t) => {
           email: `emailonly_${timestamp}@jammit.io`,
           password: testPassword,
           confirmPassword: testPassword,
+          autoLogin: false,
         },
       });
       assert.equal(emailOnlyRes.status, 201);
       assert.equal(emailOnlyRes.data.data.user.email, `emailonly_${timestamp}@jammit.io`);
+      assert.equal(emailOnlyRes.data.data.nextStep, 'login');
+      assert.equal(emailOnlyRes.data.data.token, undefined);
+      assert.equal(emailOnlyRes.cookies, null);
     });
 
     await t.test('5. Duplicate email/username/mobile registration is rejected', async () => {

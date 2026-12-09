@@ -105,12 +105,8 @@ export function AuthProvider({ children }) {
   };
 
   const register = async (userData) => {
-    const response = await authApi.register(userData);
-    if (response.success && response.data?.user) {
-      const authed = await hydrateAfterAuth(response.data.user);
-      return { user: authed, nextStep: response.data.nextStep || 'complete_profile' };
-    }
-    return response;
+    const response = await authApi.register({ ...userData, autoLogin: false });
+    return response.data || response;
   };
 
   const forgotPassword = async ({ email, verificationContact }) =>
