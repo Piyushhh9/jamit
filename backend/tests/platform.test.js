@@ -681,5 +681,122 @@ test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
     assert.equal(customJam.data.data.jam.lookingFor[0].instrument, 'Santoor');
   });
 
+  await t.test('14. Demo catalog seeded (>=5 studios, bands, cafes/gigs) & complete demo booking flow', async () => {
+    const [studiosRes, bandsRes, gigsRes] = await Promise.all([
+      api('/api/studios?limit=50'),
+      api('/api/bands?limit=50'),
+      api('/api/cafes/gigs?limit=50'),
+    ]);
+
+    assert.equal(studiosRes.status, 200);
+    assert.equal(bandsRes.status, 200);
+    assert.equal(gigsRes.status, 200);
+
+    const studios = studiosRes.data.data.items;
+    const bands = bandsRes.data.data.items;
+    const gigs = gigsRes.data.data.items;
+
+    assert.ok(studios.length >= 5, `Expected >=5 studios, got ${studios.length}`);
+    assert.ok(bands.length >= 5, `Expected >=5 bands, got ${bands.length}`);
+    assert.ok(gigs.length >= 5, `Expected >=5 cafe gigs, got ${gigs.length}`);
+
+    const demoStudio = studios.find((s) => s.name === 'Resonance Analog Rooms');
+    assert.ok(demoStudio, 'Seeded studio Resonance Analog Rooms should be present');
+    assert.ok(bands.some((b) => b.name === 'The Deccan Brass & Funk'), 'Seeded band should be present');
+    const demoGig = gigs.find((g) => g.name === 'KP Banyan Courtyard');
+    assert.ok(demoGig, 'Seeded cafe gig at KP Banyan Courtyard should be present');
+    const demoGigId = demoGig.gigId || demoGig.id;
+
+    // Complete Studio booking flow on seeded studio: reserve -> Razorpay order -> verify -> confirm -> cancel
+    const studioDetail = await api(`/api/studios/${demoStudio.id}`);
+    assert.equal(studioDetail.status, 200);
+    const openSlot = (studioDetail.data.data.studio.availability || []).find((slot) => slot.slotStatus === 'available');
+    assert.ok(openSlot, 'Seeded demo studio should have an available slot');
+
+    const studioBook = await api(`/api/studios/${demoStudio.id}/bookings`, {
+      method: 'POST',
+      token: musicianB.token,
+      body: { availabilityId: openSlot.id },
+    });
+    assert.equal(studioBook.status, 201, `Demo studio booking failed: ${JSON.stringify(studioBook.data)}`);
+    const demoStudioBookingId = studioBook.data.data.booking.id;
+
+    if (Number(studioBook.data.data.booking.totalAmount) > 0) {
+      const ord = await api('/api/payments/orders', {
+        method: 'POST',
+        token: musicianB.token,
+        body: { purposeType: 'studio_booking', purposeId: demoStudioBookingId },
+      });
+      assert.equal(ord.status, 201);
+      const orderId = ord.data.data.order.orderId;
+      const payId = `pay_demo_studio_${tag}`;
+      const sig = paymentModel.computeTestSignature(orderId, payId);
+      const ver = await api('/api/payments/verify', {
+        method: 'POST',
+        token: musicianB.token,
+        body: { razorpay_order_id: orderId, razorpay_payment_id: payId, razorpay_signature: sig },
+      });
+      assert.equal(ver.status, 200);
+      assert.equal(ver.data.data.paymentStatus, 'paid');
+    }
+
+    const myStudioBookings = await api('/api/studios/my/bookings', { token: musicianB.token });
+    assert.equal(myStudioBookings.status, 200);
+    const confirmedStudioBk = myStudioBookings.data.data.bookings.find((b) => b.id === demoStudioBookingId);
+    assert.equal(confirmedStudioBk?.bookingStatus, 'confirmed');
+
+    const cancelStudioBk = await api(`/api/studios/bookings/${demoStudioBookingId}/cancel`, {
+      method: 'POST',
+      token: musicianB.token,
+      body: { reason: 'Demo cleanup after test' },
+    });
+    assert.equal(cancelStudioBk.status, 200);
+
+    // Complete Cafe Gig Table booking flow on seeded cafe gig: reserve -> payment -> verify -> confirm -> cancel
+    const gigDetail = await api(`/api/cafes/gigs/${demoGigId}`);
+    assert.equal(gigDetail.status, 200);
+    const openTable = (gigDetail.data.data.gig.tables || []).find((tbl) => !tbl.isBooked);
+    assert.ok(openTable, 'Seeded demo cafe gig should have an available table');
+
+    const cafeBook = await api(`/api/cafes/gigs/${demoGigId}/bookings`, {
+      method: 'POST',
+      token: musicianB.token,
+      body: { tableId: openTable.id, guestCount: Math.min(2, Number(openTable.seatingCapacity) || 2) },
+    });
+    assert.equal(cafeBook.status, 201, `Demo cafe booking failed: ${JSON.stringify(cafeBook.data)}`);
+    const demoCafeBookingId = cafeBook.data.data.booking.id;
+
+    if (Number(cafeBook.data.data.booking.totalAmount) > 0) {
+      const ord = await api('/api/payments/orders', {
+        method: 'POST',
+        token: musicianB.token,
+        body: { purposeType: 'cafe_table_booking', purposeId: demoCafeBookingId },
+      });
+      assert.equal(ord.status, 201);
+      const orderId = ord.data.data.order.orderId;
+      const payId = `pay_demo_cafe_${tag}`;
+      const sig = paymentModel.computeTestSignature(orderId, payId);
+      const ver = await api('/api/payments/verify', {
+        method: 'POST',
+        token: musicianB.token,
+        body: { razorpay_order_id: orderId, razorpay_payment_id: payId, razorpay_signature: sig },
+      });
+      assert.equal(ver.status, 200);
+      assert.equal(ver.data.data.paymentStatus, 'paid');
+    }
+
+    const myCafeBookings = await api('/api/cafes/my/bookings', { token: musicianB.token });
+    assert.equal(myCafeBookings.status, 200);
+    const confirmedCafeBk = myCafeBookings.data.data.bookings.find((b) => b.id === demoCafeBookingId);
+    assert.equal(confirmedCafeBk?.bookingStatus, 'confirmed');
+
+    const cancelCafeBk = await api(`/api/cafes/bookings/${demoCafeBookingId}/cancel`, {
+      method: 'POST',
+      token: musicianB.token,
+      body: { reason: 'Demo cleanup after test' },
+    });
+    assert.equal(cancelCafeBk.status, 200);
+  });
+
   await pool.end();
 });

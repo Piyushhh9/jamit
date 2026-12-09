@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Star, MapPin, Volume2, Check, Clock, Sparkles, Music, AlertCircle } from 'lucide-react';
+import { X, Star, MapPin, Volume2, Check, Clock, Sparkles, Music, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { studiosApi } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
 import RazorpayCheckoutModal from './RazorpayCheckoutModal';
 
-export default function StudioDetailModal({ studio, onClose, onPlaySample, onBookingSuccess, onRequireAuth }) {
+export default function StudioDetailModal({ studio, onClose, onPlaySample, onBookingSuccess, onViewBookings, onRequireAuth }) {
   const { user, isAuthenticated, refreshNotifications } = useAuth();
   const [details, setDetails] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -15,7 +15,21 @@ export default function StudioDetailModal({ studio, onClose, onPlaySample, onBoo
   const [endTime, setEndTime] = useState('19:00');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [pendingNote, setPendingNote] = useState(null);
   const [checkoutBooking, setCheckoutBooking] = useState(null);
+  const [confirmedReceipt, setConfirmedReceipt] = useState(null);
+
+  const reloadStudio = async () => {
+    if (!studio?.id) return;
+    const res = await studiosApi.getById(studio.id);
+    if (res.data?.studio) {
+      const s = res.data.studio;
+      setDetails(s);
+      setActiveImage(s.media?.[0]?.mediaUrl || studio.image || '');
+      const openSlot = s.availability?.find((a) => a.slotStatus === 'available');
+      setSelectedSlotId(openSlot ? openSlot.id : null);
+    }
+  };
 
   useEffect(() => {
     if (!studio?.id) return;
@@ -62,8 +76,21 @@ export default function StudioDetailModal({ studio, onClose, onPlaySample, onBoo
       onRequireAuth?.();
       return;
     }
-    setSubmitting(true);
     setError(null);
+    setPendingNote(null);
+
+    if (!selectedSlotId) {
+      if (!bookingDate || !startTime || !endTime) {
+        setError('Please select a date, start time, and end time.');
+        return;
+      }
+      if (endTime <= startTime) {
+        setError('End time must be after start time.');
+        return;
+      }
+    }
+
+    setSubmitting(true);
     try {
       const payload = selectedSlotId
         ? { availabilityId: selectedSlotId }
@@ -73,8 +100,9 @@ export default function StudioDetailModal({ studio, onClose, onPlaySample, onBoo
       if (bk?.bookingStatus === 'pending_payment') {
         setCheckoutBooking(bk);
       } else {
+        setConfirmedReceipt(bk);
+        await reloadStudio().catch(() => {});
         await refreshNotifications();
-        onBookingSuccess?.({ studioName: s.name });
       }
     } catch (err) {
       setError(err.message || 'Could not reserve studio slot');
@@ -221,13 +249,59 @@ export default function StudioDetailModal({ studio, onClose, onPlaySample, onBoo
                 </div>
 
                 {error && (
-                  <div className="mt-4 p-3 rounded-2xl bg-red-950/30 border border-red-500/30 flex items-start gap-2 text-xs text-red-300">
+                  <div role="alert" className="mt-4 p-3 rounded-2xl bg-red-950/30 border border-red-500/30 flex items-start gap-2 text-xs text-red-300">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span>{error}</span>
                   </div>
                 )}
 
-                {openSlots.length > 0 ? (
+                {pendingNote && (
+                  <div className="mt-4 p-3 rounded-2xl bg-[#dfa06e]/10 border border-[#dfa06e]/30 text-xs text-[#e8b082] space-y-2">
+                    <p>{pendingNote}</p>
+                    {onViewBookings && (
+                      <button
+                        type="button"
+                        onClick={onViewBookings}
+                        className="text-xs font-bold underline cursor-pointer"
+                      >
+                        Go to Profile → Bookings
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {confirmedReceipt ? (
+                  <div className="mt-5 p-5 rounded-2xl bg-emerald-950/30 border border-emerald-500/35 space-y-3 text-xs">
+                    <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
+                      <CheckCircle2 className="w-5 h-5 shrink-0" />
+                      <span>Studio Booking Confirmed!</span>
+                    </div>
+                    <div className="space-y-1 text-[#d6cec4]">
+                      <p><strong className="text-white">Booking ID:</strong> #{confirmedReceipt.id}</p>
+                      <p><strong className="text-white">Date:</strong> {confirmedReceipt.bookingDate}</p>
+                      <p><strong className="text-white">Slot:</strong> {confirmedReceipt.startTime} – {confirmedReceipt.endTime}</p>
+                      <p><strong className="text-white">Amount:</strong> ₹{Number(confirmedReceipt.totalAmount || 0).toLocaleString('en-IN')}</p>
+                    </div>
+                    <div className="flex gap-2 pt-2">
+                      {onViewBookings && (
+                        <button
+                          type="button"
+                          onClick={onViewBookings}
+                          className="flex-1 py-2.5 rounded-full bg-[#dfa06e] text-[#090807] font-bold cursor-pointer"
+                        >
+                          View My Bookings
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onBookingSuccess?.({ studioName: s.name })}
+                        className="px-4 py-2.5 rounded-full bg-white/10 text-white font-semibold cursor-pointer"
+                      >
+                        Done
+                      </button>
+                    </div>
+                  </div>
+                ) : openSlots.length > 0 ? (
                   <div className="mt-5 space-y-2">
                     <label className="text-xs font-bold uppercase tracking-wider text-[#787067] block">
                       Available Studio Slots
@@ -263,26 +337,27 @@ export default function StudioDetailModal({ studio, onClose, onPlaySample, onBoo
                       type="date"
                       value={bookingDate}
                       onChange={(e) => setBookingDate(e.target.value)}
-                      className="w-full bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                      className="jammit-input w-full rounded-xl px-3 py-2 text-xs"
                     />
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         type="time"
                         value={startTime}
                         onChange={(e) => setStartTime(e.target.value)}
-                        className="bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                        className="jammit-input rounded-xl px-3 py-2 text-xs"
                       />
                       <input
                         type="time"
                         value={endTime}
                         onChange={(e) => setEndTime(e.target.value)}
-                        className="bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                        className="jammit-input rounded-xl px-3 py-2 text-xs"
                       />
                     </div>
                   </div>
                 )}
               </div>
 
+              {!confirmedReceipt && (
               <div className="pt-4 border-t border-white/10">
                 <div className="flex items-center justify-between mb-4">
                   <div>
@@ -303,6 +378,7 @@ export default function StudioDetailModal({ studio, onClose, onPlaySample, onBoo
                   <span>{submitting ? 'Reserving Slot…' : 'Book & Checkout via Razorpay'}</span>
                 </button>
               </div>
+              )}
             </div>
           </div>
         )}
@@ -314,11 +390,17 @@ export default function StudioDetailModal({ studio, onClose, onPlaySample, onBoo
           purposeType="studio_booking"
           purposeId={checkoutBooking.id}
           user={user}
-          onClose={() => setCheckoutBooking(null)}
-          onSuccess={async () => {
+          onClose={async () => {
             setCheckoutBooking(null);
+            setPendingNote('Slot reserved with status "pending payment". Complete payment anytime from Profile → Bookings.');
+            await reloadStudio().catch(() => {});
+          }}
+          onSuccess={async () => {
+            const paidBk = checkoutBooking;
+            setCheckoutBooking(null);
+            setConfirmedReceipt({ ...paidBk, bookingStatus: 'confirmed' });
+            await reloadStudio().catch(() => {});
             await refreshNotifications();
-            onBookingSuccess?.({ studioName: s.name });
           }}
         />
       )}

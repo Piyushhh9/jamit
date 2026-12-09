@@ -1,10 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { X, Check, AlertCircle } from 'lucide-react';
+import { X, Check, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { cafesApi } from '../services/apiClient';
 import { useAuth } from '../context/AuthContext';
 import RazorpayCheckoutModal from './RazorpayCheckoutModal';
 
-export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onRequireAuth }) {
+export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onViewBookings, onRequireAuth }) {
   const { user, isAuthenticated, refreshNotifications } = useAuth();
   const [details, setDetails] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -12,7 +12,22 @@ export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onReq
   const [guests, setGuests] = useState(2);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
+  const [pendingNote, setPendingNote] = useState(null);
   const [checkoutBooking, setCheckoutBooking] = useState(null);
+  const [confirmedReceipt, setConfirmedReceipt] = useState(null);
+
+  const reloadGig = async () => {
+    const gigId = cafe?.gigId || cafe?.id;
+    if (!gigId) return;
+    const res = await cafesApi.getGig(gigId);
+    if (res.data?.gig) {
+      const g = res.data.gig;
+      setDetails(g);
+      const avail = g.tables?.find((t) => t.isAvailable);
+      setSelectedTableId(avail ? avail.id : null);
+      if (avail) setGuests((prev) => Math.min(prev, avail.seatingCapacity));
+    }
+  };
 
   useEffect(() => {
     const gigId = cafe?.gigId || cafe?.id;
@@ -67,6 +82,7 @@ export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onReq
     }
     setSubmitting(true);
     setError(null);
+    setPendingNote(null);
     try {
       const res = await cafesApi.bookTable(g.gigId || g.id, {
         tableId: selectedTableId,
@@ -76,8 +92,9 @@ export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onReq
       if (bk?.bookingStatus === 'pending_payment') {
         setCheckoutBooking(bk);
       } else {
+        setConfirmedReceipt(bk);
+        await reloadGig().catch(() => {});
         await refreshNotifications();
-        onBookingSuccess?.({ title: `Table at ${g.name}` });
       }
     } catch (err) {
       setError(err.message || 'Could not reserve table');
@@ -136,12 +153,61 @@ export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onReq
             </div>
 
             {error && (
-              <div className="p-3 rounded-2xl bg-red-950/30 border border-red-500/30 flex items-start gap-2 text-xs text-red-300">
+              <div role="alert" className="p-3 rounded-2xl bg-red-950/30 border border-red-500/30 flex items-start gap-2 text-xs text-red-300">
                 <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>{error}</span>
               </div>
             )}
 
+            {pendingNote && (
+              <div className="p-3 rounded-2xl bg-[#dfa06e]/10 border border-[#dfa06e]/30 text-xs text-[#e8b082] space-y-2">
+                <p>{pendingNote}</p>
+                {onViewBookings && (
+                  <button type="button" onClick={onViewBookings} className="text-xs font-bold underline cursor-pointer">
+                    Go to Profile → Bookings
+                  </button>
+                )}
+              </div>
+            )}
+
+            {confirmedReceipt ? (
+              <div className="p-5 rounded-2xl bg-emerald-950/30 border border-emerald-500/35 space-y-3 text-xs">
+                <div className="flex items-center gap-2 text-emerald-300 font-bold text-sm">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span>Table Reservation Confirmed!</span>
+                </div>
+                <div className="space-y-1 text-[#d6cec4]">
+                  <p><strong className="text-white">Reservation ID:</strong> #{confirmedReceipt.id}</p>
+                  <p><strong className="text-white">Event:</strong> {g.eventTitle} @ {g.name}</p>
+                  <p><strong className="text-white">Date &amp; Guests:</strong> {confirmedReceipt.bookingDate || g.eventDate} • {confirmedReceipt.guestCount} guests</p>
+                  <p>
+                    <strong className="text-white">Cover Charge:</strong>{' '}
+                    {Number(confirmedReceipt.totalAmount || 0) > 0
+                      ? `₹${Number(confirmedReceipt.totalAmount).toLocaleString('en-IN')} Paid`
+                      : 'Free Entry'}
+                  </p>
+                </div>
+                <div className="flex gap-2 pt-2">
+                  {onViewBookings && (
+                    <button
+                      type="button"
+                      onClick={onViewBookings}
+                      className="flex-1 py-2.5 rounded-full bg-[#dfa06e] text-[#090807] font-bold cursor-pointer"
+                    >
+                      View My Bookings
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onBookingSuccess?.({ title: `Table at ${g.name}` })}
+                    className="px-4 py-2.5 rounded-full bg-white/10 text-white font-semibold cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
             <div>
               <label className="text-xs font-bold uppercase tracking-wider text-[#787067] block mb-2">
                 Select Available Table
@@ -187,8 +253,11 @@ export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onReq
                   min="1"
                   max={selectedTable.seatingCapacity}
                   value={guests}
-                  onChange={(e) => setGuests(Number(e.target.value))}
-                  className="w-32 bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                  onChange={(e) => {
+                    const n = Math.max(1, Math.min(selectedTable.seatingCapacity, Number(e.target.value) || 1));
+                    setGuests(n);
+                  }}
+                  className="jammit-input w-32 rounded-xl px-3 py-2 text-xs"
                 />
               </div>
             )}
@@ -208,6 +277,8 @@ export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onReq
                 {submitting ? 'Reserving…' : Number(g.coverCharge || 0) > 0 ? 'Reserve & Pay via Razorpay' : 'Reserve Table'}
               </button>
             </div>
+              </>
+            )}
           </div>
         )}
       </div>
@@ -218,11 +289,17 @@ export default function CafeDetailModal({ cafe, onClose, onBookingSuccess, onReq
           purposeType="cafe_table_booking"
           purposeId={checkoutBooking.id}
           user={user}
-          onClose={() => setCheckoutBooking(null)}
-          onSuccess={async () => {
+          onClose={async () => {
             setCheckoutBooking(null);
+            setPendingNote('Table held with status "pending payment". Complete payment anytime from Profile → Bookings.');
+            await reloadGig().catch(() => {});
+          }}
+          onSuccess={async () => {
+            const paidBk = checkoutBooking;
+            setCheckoutBooking(null);
+            setConfirmedReceipt({ ...paidBk, bookingStatus: 'confirmed' });
+            await reloadGig().catch(() => {});
             await refreshNotifications();
-            onBookingSuccess?.({ title: `Table at ${g.name}` });
           }}
         />
       )}

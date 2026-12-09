@@ -56,10 +56,14 @@ export default function BandDetailModal({ band, onClose, onBookingSuccess, onReq
       onRequireAuth?.();
       return;
     }
+    if (!message.trim()) {
+      setError('Please include event, venue, or timing details in your message.');
+      return;
+    }
     setSubmitting(true);
     setError(null);
     try {
-      await bandsApi.sendContactRequest(b.id, { eventType, eventDate: eventDate || null, message });
+      await bandsApi.sendContactRequest(b.id, { eventType, eventDate: eventDate || null, message: message.trim() });
       setNotice('Contact request sent! Private contact details unlock once the band approves.');
       setMessage('');
       await loadBand();
@@ -189,7 +193,7 @@ export default function BandDetailModal({ band, onClose, onBookingSuccess, onReq
             )}
 
             {!isOwner && !b.contactAuthorized && (
-              <form onSubmit={handleSendRequest} className="space-y-3 pt-2 border-t border-white/10">
+              <form noValidate onSubmit={handleSendRequest} className="space-y-3 pt-2 border-t border-white/10">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#787067]">Send Contact Request</h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
@@ -197,22 +201,25 @@ export default function BandDetailModal({ band, onClose, onBookingSuccess, onReq
                     value={eventType}
                     onChange={(e) => setEventType(e.target.value)}
                     placeholder="Event type"
-                    className="bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                    className="jammit-input rounded-xl px-3 py-2 text-xs"
                   />
                   <input
                     type="date"
                     value={eventDate}
                     onChange={(e) => setEventDate(e.target.value)}
-                    className="bg-[#14110e] border border-white/10 rounded-xl px-3 py-2 text-xs text-[#f6f2ec]"
+                    className="jammit-input rounded-xl px-3 py-2 text-xs"
                   />
                 </div>
                 <textarea
                   rows={2}
                   required
                   value={message}
-                  onChange={(e) => setMessage(e.target.value)}
+                  onChange={(e) => {
+                    setMessage(e.target.value);
+                    if (error) setError(null);
+                  }}
                   placeholder="Share venue, timing, and event details to request band contact..."
-                  className="w-full bg-[#14110e] border border-white/10 rounded-2xl px-4 py-2.5 text-xs text-[#f6f2ec]"
+                  className="jammit-input w-full rounded-2xl px-4 py-2.5 text-xs"
                 />
                 <button
                   type="submit"

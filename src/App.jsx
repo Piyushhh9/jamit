@@ -79,9 +79,23 @@ function MainApp() {
   };
 
   const handleRequireAuth = () => {
+    setSelectedStudio(null);
+    setSelectedJam(null);
+    setSelectedBand(null);
+    setSelectedCafe(null);
+    setSelectedTutor(null);
+    setIsCreateJamOpen(false);
+    setIsSearchOpen(false);
     showToast('Sign In Required', 'Please sign in with your Jammit email and password to continue.');
     setActiveTab('login');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenMyBookings = () => {
+    setSelectedStudio(null);
+    setSelectedCafe(null);
+    setSelectedTutor(null);
+    navigateTo('profile');
   };
 
   const handleOpenHostJam = () => {
@@ -211,6 +225,7 @@ function MainApp() {
           onClose={() => setSelectedStudio(null)}
           onPlaySample={setCurrentAudioTrack}
           onBookingSuccess={handleBookingSuccess}
+          onViewBookings={handleOpenMyBookings}
           onRequireAuth={handleRequireAuth}
         />
       )}
@@ -238,6 +253,7 @@ function MainApp() {
           cafe={selectedCafe}
           onClose={() => setSelectedCafe(null)}
           onBookingSuccess={handleBookingSuccess}
+          onViewBookings={handleOpenMyBookings}
           onRequireAuth={handleRequireAuth}
         />
       )}
