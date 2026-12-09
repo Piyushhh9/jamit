@@ -115,10 +115,6 @@ export const authController = {
 
       const normalizedEmail = otpService.normalizeEmail(email);
 
-      if (hasExplicitUsername && (!mobile || !String(mobile).trim())) {
-        throw new ApiError(400, 'Mobile contact number is required', 'VALIDATION_ERROR');
-      }
-
       if (!password || password.length < 8) {
         throw new ApiError(400, 'Password must be at least 8 characters long', 'VALIDATION_ERROR');
       }

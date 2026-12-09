@@ -77,7 +77,7 @@ export default function RegisterView({ onNavigate, onSuccess }) {
       errs.username = 'This username is already taken.';
     }
 
-    if (!cleanMobileDigits || (countryCode === '+91' ? cleanMobileDigits.length !== 10 : cleanMobileDigits.length < 7)) {
+    if (cleanMobileDigits && (countryCode === '+91' ? cleanMobileDigits.length !== 10 : cleanMobileDigits.length < 7)) {
       errs.mobileNumber = countryCode === '+91'
         ? 'Enter a valid 10-digit Indian mobile number.'
         : 'Enter a valid mobile number (7–15 digits).';
@@ -116,7 +116,7 @@ export default function RegisterView({ onNavigate, onSuccess }) {
         fullName: fullName.trim(),
         username: cleanUser,
         email: email.trim().toLowerCase(),
-        mobile: fullMobile,
+        mobile: fullMobile || undefined,
         dateOfBirth: dateOfBirth || undefined,
         gender: gender || undefined,
         citySlug: selectedCitySlug,
@@ -255,10 +255,10 @@ export default function RegisterView({ onNavigate, onSuccess }) {
             </div>
           </div>
 
-          {/* Mobile Number (Contact) */}
+          {/* Mobile Number (Optional Contact) */}
           <div className="space-y-1.5">
             <label htmlFor="reg-mobile" className="text-xs font-medium text-[#b5aba0] block">
-              Mobile Number <span className="text-[#dfa06e]">*</span>
+              Mobile Number <span className="text-[#787067]">(Optional contact info)</span>
             </label>
             <div className="flex gap-2">
               <select
@@ -285,7 +285,6 @@ export default function RegisterView({ onNavigate, onSuccess }) {
                 placeholder="9876543210"
                 className="jammit-input flex-1"
                 disabled={isLoading}
-                required
               />
             </div>
             {fieldErrors.mobileNumber && <p className="text-[11px] text-red-400">{fieldErrors.mobileNumber}</p>}

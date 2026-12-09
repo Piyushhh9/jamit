@@ -79,7 +79,7 @@ function MainApp() {
   };
 
   const handleRequireAuth = () => {
-    showToast('Sign In Required', 'Please sign in with your verified Jammit account to continue.');
+    showToast('Sign In Required', 'Please sign in with your Jammit email and password to continue.');
     setActiveTab('login');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
