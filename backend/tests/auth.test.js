@@ -2,11 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { app } from '../src/app.js';
 import { pool } from '../src/config/database.js';
-import { otpModel } from '../src/models/otpModel.js';
 import { userModel } from '../src/models/userModel.js';
-import { otpService } from '../src/services/otpService.js';
-import { OTP_PURPOSES } from '../src/services/emailOtpService.js';
-import { startResendTestServer } from './helpers/resendTestServer.js';
 
 async function makeRequest(path, { method = 'GET', body = null, headers = {} } = {}) {
   const server = app.listen(0);
@@ -38,17 +34,16 @@ async function makeRequest(path, { method = 'GET', body = null, headers = {} } =
   }
 }
 
-test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
-  const resendServer = await startResendTestServer();
+test('JAMMIT EMAIL & PASSWORD AUTHENTICATION TEST SUITE', async (t) => {
   const timestamp = Date.now();
   const testEmail = `musician_${timestamp}@jammit.io`;
+  const testUsername = `aarav_${String(timestamp).slice(-8)}`;
   const testMobile = `+9198${String(timestamp).slice(-8)}`;
   const testPassword = 'RockstarSecret@123';
   const newPassword = 'NewUltraSecret@456';
   let sessionCookie = null;
   let sessionToken = null;
-  let createdUserId = null;
-  let capturedRegistrationOtp = null;
+  let resetToken = null;
 
   try {
     await t.test('1. Health Check responds with healthy database', async () => {
@@ -58,85 +53,62 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.equal(res.data.database, 'connected');
     });
 
-    await t.test('2. Unconfigured Resend API fails cleanly instead of pretending email was sent', async () => {
-      resendServer.clearEnv();
-      const regRes = await makeRequest('/api/auth/register', {
+    await t.test('2. OTP endpoints are disabled / removed', async () => {
+      for (const path of ['/api/auth/request-otp', '/api/auth/verify-otp', '/api/auth/verify-registration-otp', '/api/auth/resend-otp']) {
+        const res = await makeRequest(path, { method: 'POST', body: { email: testEmail, otp: '123456' } });
+        assert.equal(res.status, 404);
+      }
+    });
+
+    await t.test('3. Registration requires valid email & password and enforces Pune city', async () => {
+      const noEmail = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
-          fullName: 'No Resend Musician',
-          email: `noresend_${timestamp}@jammit.io`,
+          fullName: 'Missing Email',
+          username: `me_${String(timestamp).slice(-8)}`,
           mobile: testMobile,
           password: testPassword,
           confirmPassword: testPassword,
         },
       });
-      assert.equal(regRes.status, 503);
-      assert.equal(regRes.data.error.code, 'EMAIL_SERVICE_NOT_CONFIGURED');
+      assert.equal(noEmail.status, 400);
+      assert.equal(noEmail.data.error.code, 'EMAIL_REQUIRED');
 
-      const forgotRes = await makeRequest('/api/auth/forgot-password', {
-        method: 'POST',
-        body: { identifier: `noresend_${timestamp}@jammit.io` },
-      });
-      assert.equal(forgotRes.status, 503);
-      assert.equal(forgotRes.data.error.code, 'EMAIL_SERVICE_NOT_CONFIGURED');
-    });
-
-    resendServer.applyEnv();
-
-    await t.test('3. Registration rejects mobile-only without email and rejects mobile OTP requests', async () => {
-      const regNoEmail = await makeRequest('/api/auth/register', {
+      const shortPw = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
-          fullName: 'Missing Email User',
+          fullName: 'Short Password',
+          username: `sp_${String(timestamp).slice(-8)}`,
+          email: `short_${timestamp}@jammit.io`,
           mobile: testMobile,
+          password: '123',
+          confirmPassword: '123',
+        },
+      });
+      assert.equal(shortPw.status, 400);
+
+      const badCity = await makeRequest('/api/auth/register', {
+        method: 'POST',
+        body: {
+          fullName: 'Mumbai User',
+          username: `mu_${String(timestamp).slice(-8)}`,
+          email: `mu_${timestamp}@jammit.io`,
+          mobile: testMobile,
+          citySlug: 'mumbai',
           password: testPassword,
           confirmPassword: testPassword,
         },
       });
-      assert.equal(regNoEmail.status, 400);
-      assert.equal(regNoEmail.data.error.code, 'EMAIL_REQUIRED');
-
-      const mobOtpReq = await makeRequest('/api/auth/request-otp', {
-        method: 'POST',
-        body: { identifier: testMobile },
-      });
-      assert.equal(mobOtpReq.status, 400);
-      assert.equal(mobOtpReq.data.error.code, 'INVALID_EMAIL');
-
-      const mobForgot = await makeRequest('/api/auth/forgot-password', {
-        method: 'POST',
-        body: { identifier: testMobile },
-      });
-      assert.equal(mobForgot.status, 400);
-      assert.equal(mobForgot.data.error.code, 'INVALID_EMAIL');
+      assert.equal(badCity.status, 403);
+      assert.equal(badCity.data.error.code, 'CITY_NOT_OPERATIONAL');
     });
 
-    await t.test('4. Resend delivery failure is handled properly without fake success', async () => {
-      resendServer.setFailMode(true);
-      const res = await makeRequest('/api/auth/register', {
-        method: 'POST',
-        body: {
-          fullName: 'Resend Error Tester',
-          email: testEmail,
-          mobile: testMobile,
-          password: testPassword,
-          confirmPassword: testPassword,
-        },
-      });
-      resendServer.setFailMode(false);
-      assert.equal(res.status, 502);
-      assert.equal(res.data.error.code, 'EMAIL_SEND_FAILED');
-
-      const [users] = await pool.execute(`SELECT id FROM users WHERE LOWER(email) = ?`, [testEmail]);
-      assert.equal(users.length, 0);
-    });
-
-    await t.test('5. Registration creates pending record, emails 6-digit OTP via Resend, and withholds permanent account until verified', async () => {
-      resendServer.clearMessages();
+    await t.test('4. Registration creates account immediately with email + password and sets HttpOnly cookie & Bearer token', async () => {
       const res = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
           fullName: 'Aarav Hendrix',
+          username: testUsername,
           email: testEmail,
           mobile: testMobile,
           password: testPassword,
@@ -144,34 +116,21 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
         },
       });
 
-      assert.equal(res.status, 200);
+      assert.equal(res.status, 201);
       assert.equal(res.data.success, true);
-      assert.equal(res.data.data.requiresOtp, true);
-      assert.equal(res.data.data.identifier, testEmail);
-      assert.equal(res.data.data.purpose, OTP_PURPOSES.EMAIL_VERIFICATION);
-      assert.match(res.data.data.maskedEmail, /\*\*\*.*@/);
-      assert.equal(res.data.data.otp, undefined, 'OTP must never be exposed in API responses');
+      assert.equal(res.data.data.user.email, testEmail);
+      assert.equal(res.data.data.user.username, testUsername);
+      assert.equal(res.data.data.user.mobile, testMobile);
+      assert.equal(res.data.data.nextStep, 'complete_profile');
+      assert.ok(res.data.data.token);
+      assert.ok(res.cookies);
+      assert.match(res.cookies, /jammit_session=/);
 
-      // Permanent account must NOT exist yet
-      const [preUsers] = await pool.execute(`SELECT id FROM users WHERE LOWER(email) = ?`, [testEmail]);
-      assert.equal(preUsers.length, 0);
-
-      // Verify challenge exists in email_otp_challenges with hashed OTP (never plaintext)
-      const challenge = await otpModel.getLatestEmailChallenge(testEmail, OTP_PURPOSES.EMAIL_VERIFICATION);
-      assert.ok(challenge);
-      assert.equal(challenge.purpose, OTP_PURPOSES.EMAIL_VERIFICATION);
-
-      const sentEmail = resendServer.getLatestEmail(testEmail);
-      assert.ok(sentEmail, 'Resend must have delivered registration email over HTTPS');
-      assert.match(sentEmail.html, /JAMMIT/i);
-      assert.match(sentEmail.html, /Valid for 5 minutes/i);
-
-      capturedRegistrationOtp = resendServer.extractOtpFromEmail(sentEmail);
-      assert.match(capturedRegistrationOtp, /^\d{6}$/);
-      assert.notEqual(challenge.otp_hash, capturedRegistrationOtp, 'OTP must never be stored in plain text');
+      sessionToken = res.data.data.token;
+      sessionCookie = res.cookies.split(';')[0];
     });
 
-    await t.test('6. Duplicate registration is rejected cleanly', async () => {
+    await t.test('5. Duplicate email/username/mobile registration is rejected', async () => {
       const dummy = await userModel.create({
         fullName: 'Duplicate Check User',
         email: `existing_${timestamp}@jammit.io`,
@@ -179,7 +138,7 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       });
       assert.ok(dummy.id);
 
-      const res = await makeRequest('/api/auth/register', {
+      const dupEmail = await makeRequest('/api/auth/register', {
         method: 'POST',
         body: {
           fullName: 'Duplicate',
@@ -188,248 +147,97 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
           confirmPassword: 'password123',
         },
       });
+      assert.equal(dupEmail.status, 409);
+      assert.equal(dupEmail.data.error.code, 'DUPLICATE_EMAIL');
 
-      assert.equal(res.status, 409);
-      assert.equal(res.data.error.code, 'DUPLICATE_EMAIL');
+      const dupUsername = await makeRequest('/api/auth/register', {
+        method: 'POST',
+        body: {
+          fullName: 'Duplicate Username',
+          username: testUsername,
+          email: `fresh_${timestamp}@jammit.io`,
+          mobile: `+9197${String(timestamp).slice(-8)}`,
+          password: 'password123',
+          confirmPassword: 'password123',
+        },
+      });
+      assert.equal(dupUsername.status, 409);
+      assert.equal(dupUsername.data.error.code, 'DUPLICATE_USERNAME');
     });
 
-    await t.test('7. Cross-purpose OTP verification is blocked (EMAIL_VERIFICATION OTP cannot trigger LOGIN or PASSWORD_RESET)', async () => {
-      const crossLogin = await makeRequest('/api/auth/verify-otp', {
+    await t.test('6. Email + password login works and rejects incorrect password', async () => {
+      const okRes = await makeRequest('/api/auth/login', {
         method: 'POST',
-        body: { identifier: testEmail, otp: capturedRegistrationOtp },
+        body: { email: testEmail, password: testPassword },
       });
-      assert.equal(crossLogin.status, 400);
-      assert.equal(crossLogin.data.error.code, 'OTP_EXPIRED');
+      assert.equal(okRes.status, 200);
+      assert.equal(okRes.data.data.user.email, testEmail);
+      sessionToken = okRes.data.data.token;
+      sessionCookie = okRes.cookies.split(';')[0];
 
-      const crossReset = await makeRequest('/api/auth/reset-password', {
+      const badRes = await makeRequest('/api/auth/login', {
         method: 'POST',
-        body: { identifier: testEmail, otp: capturedRegistrationOtp, newPassword, confirmPassword: newPassword },
+        body: { email: testEmail, password: 'WrongPassword123!' },
       });
-      assert.equal(crossReset.status, 400);
-      assert.equal(crossReset.data.error.code, 'OTP_EXPIRED');
+      assert.equal(badRes.status, 401);
+      assert.equal(badRes.data.error.code, 'INVALID_CREDENTIALS');
     });
 
-    await t.test('8. Incorrect registration OTP fails with 401 and increments attempts', async () => {
-      const wrongOtp = capturedRegistrationOtp === '000000' ? '111111' : '000000';
-      const res = await makeRequest('/api/auth/verify-registration-otp', {
+    await t.test('7. Forgot password verifies email + registered contact, rejects mismatch, and reset revokes prior sessions', async () => {
+      const mismatch = await makeRequest('/api/auth/forgot-password', {
         method: 'POST',
-        body: { identifier: testEmail, otp: wrongOtp },
+        body: { email: testEmail, verificationContact: 'wrong_user_or_number' },
       });
+      assert.equal(mismatch.status, 401);
+      assert.equal(mismatch.data.error.code, 'INVALID_RECOVERY_DETAILS');
 
-      assert.equal(res.status, 401);
-      assert.equal(res.data.error.code, 'INVALID_OTP');
-    });
-
-    await t.test('9. Valid registration Email OTP activates permanent account & creates session (with mobile as contact)', async () => {
-      const res = await makeRequest('/api/auth/verify-registration-otp', {
+      const forgotOk = await makeRequest('/api/auth/forgot-password', {
         method: 'POST',
-        body: { identifier: testEmail, otp: capturedRegistrationOtp },
+        body: { email: testEmail, verificationContact: testMobile.replace('+91', '') },
       });
+      assert.equal(forgotOk.status, 200);
+      assert.ok(forgotOk.data.data.resetToken);
+      resetToken = forgotOk.data.data.resetToken;
 
-      assert.equal(res.status, 201);
-      assert.equal(res.data.success, true);
-      assert.equal(res.data.data.user.email, testEmail);
-      assert.equal(res.data.data.user.mobile, testMobile);
-      assert.equal(res.data.data.user.emailVerified, true);
-      assert.equal(res.data.data.user.mobileVerified, false);
-      assert.ok(res.data.data.token);
-      assert.ok(res.cookies);
-      assert.match(res.cookies, /jammit_session=/);
-
-      createdUserId = res.data.data.user.id;
-      sessionToken = res.data.data.token;
-      sessionCookie = res.cookies.split(';')[0];
-    });
-
-    await t.test('10. Verified registration OTP cannot be reused (Single-use enforcement)', async () => {
-      const res = await makeRequest('/api/auth/verify-registration-otp', {
-        method: 'POST',
-        body: { identifier: testEmail, otp: capturedRegistrationOtp },
-      });
-
-      assert.equal(res.status, 400);
-      assert.equal(res.data.error.code, 'OTP_EXPIRED');
-    });
-
-    await t.test('11. Password login works with both email and mobile contact, rejects wrong password', async () => {
-      const emailLogin = await makeRequest('/api/auth/login', {
-        method: 'POST',
-        body: { identifier: testEmail, password: testPassword },
-      });
-      assert.equal(emailLogin.status, 200);
-
-      const mobileLogin = await makeRequest('/api/auth/login', {
-        method: 'POST',
-        body: { identifier: testMobile.replace('+91', ''), password: testPassword },
-      });
-      assert.equal(mobileLogin.status, 200);
-      sessionToken = mobileLogin.data.data.token;
-      sessionCookie = mobileLogin.cookies.split(';')[0];
-
-      const badLogin = await makeRequest('/api/auth/login', {
-        method: 'POST',
-        body: { identifier: testEmail, password: 'WrongPassword123!' },
-      });
-      assert.equal(badLogin.status, 401);
-      assert.equal(badLogin.data.error.code, 'INVALID_CREDENTIALS');
-    });
-
-    await t.test('12. Passwordless Email OTP login request & verification works', async () => {
-      resendServer.clearMessages();
-      const reqRes = await makeRequest('/api/auth/request-otp', {
-        method: 'POST',
-        body: { identifier: testEmail },
-      });
-      assert.equal(reqRes.status, 200);
-      assert.equal(reqRes.data.data.purpose, OTP_PURPOSES.LOGIN);
-
-      const loginCode = resendServer.extractOtpFromEmail(resendServer.getLatestEmail(testEmail));
-      assert.match(loginCode, /^\d{6}$/);
-
-      const verifyRes = await makeRequest('/api/auth/verify-otp', {
-        method: 'POST',
-        body: { identifier: testEmail, otp: loginCode },
-      });
-      assert.equal(verifyRes.status, 200);
-      assert.equal(verifyRes.data.data.user.email, testEmail);
-    });
-
-    await t.test('13. Expired Email OTP is rejected', async () => {
-      const expiredOtp = '123456';
-      const expiredHash = otpService.hash(expiredOtp, OTP_PURPOSES.LOGIN, testEmail);
-
-      await pool.execute(
-        `INSERT INTO email_otp_challenges (user_id, email, purpose, otp_hash, expires_at)
-         VALUES (?, ?, 'LOGIN', ?, DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 1 MINUTE))`,
-        [createdUserId, testEmail, expiredHash]
-      );
-
-      const res = await makeRequest('/api/auth/verify-otp', {
-        method: 'POST',
-        body: { identifier: testEmail, otp: expiredOtp },
-      });
-
-      assert.equal(res.status, 400);
-      assert.equal(res.data.error.code, 'OTP_EXPIRED');
-    });
-
-    await t.test('14. OTP attempt limit enforces lockout after 5 wrong attempts', async () => {
-      const dummyOtp = '999888';
-      const hash = otpService.hash(dummyOtp, OTP_PURPOSES.LOGIN, testEmail);
-
-      await otpModel.createEmailChallenge({
-        email: testEmail,
-        purpose: OTP_PURPOSES.LOGIN,
-        otpHash: hash,
-        userId: createdUserId,
-      });
-
-      for (let i = 0; i < 4; i++) {
-        const failRes = await makeRequest('/api/auth/verify-otp', {
-          method: 'POST',
-          body: { identifier: testEmail, otp: '000000' },
-        });
-        assert.equal(failRes.status, 401);
-      }
-
-      const fifthFail = await makeRequest('/api/auth/verify-otp', {
-        method: 'POST',
-        body: { identifier: testEmail, otp: '000000' },
-      });
-      assert.equal(fifthFail.status, 429);
-      assert.equal(fifthFail.data.error.code, 'OTP_ATTEMPTS_EXCEEDED');
-
-      // Even the real code cannot work once locked out / consumed
-      const afterLock = await makeRequest('/api/auth/verify-otp', {
-        method: 'POST',
-        body: { identifier: testEmail, otp: dummyOtp },
-      });
-      assert.equal(afterLock.status, 400);
-      assert.equal(afterLock.data.error.code, 'OTP_EXPIRED');
-    });
-
-    await t.test('15. Resend cooldown enforces waiting time', async () => {
-      await otpModel.createEmailChallenge({
-        email: testEmail,
-        purpose: OTP_PURPOSES.LOGIN,
-        otpHash: otpService.hash('112233', OTP_PURPOSES.LOGIN, testEmail),
-        userId: createdUserId,
-      });
-
-      const res = await makeRequest('/api/auth/request-otp', {
-        method: 'POST',
-        body: { identifier: testEmail },
-      });
-
-      assert.equal(res.status, 429);
-      assert.equal(res.data.error.code, 'OTP_COOLDOWN');
-    });
-
-    await t.test('16. Forgot Password sends PASSWORD_RESET Email OTP via Resend, resets password, revokes prior sessions, and prevents reuse', async () => {
-      resendServer.clearMessages();
-      const forgotRes = await makeRequest('/api/auth/forgot-password', {
-        method: 'POST',
-        body: { identifier: testEmail },
-      });
-
-      assert.equal(forgotRes.status, 200);
-      assert.match(forgotRes.data.message, /If an account exists/i);
-      assert.equal(forgotRes.data.data.purpose, OTP_PURPOSES.PASSWORD_RESET);
-
-      const resetOtp = resendServer.extractOtpFromEmail(resendServer.getLatestEmail(testEmail));
-      assert.match(resetOtp, /^\d{6}$/);
-
-      // Cannot use PASSWORD_RESET OTP for LOGIN (returns 400 if no LOGIN challenge active, or 401 INVALID_OTP if another LOGIN challenge exists)
-      const wrongPurpose = await makeRequest('/api/auth/verify-otp', {
-        method: 'POST',
-        body: { identifier: testEmail, otp: resetOtp },
-      });
-      assert.ok(wrongPurpose.status === 400 || wrongPurpose.status === 401);
-
-      // Reset password succeeds
       const oldSessionBeforeReset = sessionToken;
       const resetRes = await makeRequest('/api/auth/reset-password', {
         method: 'POST',
-        body: {
-          identifier: testEmail,
-          otp: resetOtp,
-          newPassword,
-          confirmPassword: newPassword,
-        },
+        body: { resetToken, newPassword, confirmPassword: newPassword },
       });
       assert.equal(resetRes.status, 200);
       assert.ok(resetRes.data.data.token);
 
-      // Prior session revoked
+      // Old session revoked
       const oldMe = await makeRequest('/api/auth/me', {
         headers: { Authorization: `Bearer ${oldSessionBeforeReset}` },
       });
       assert.equal(oldMe.status, 401);
 
-      // Reuse of PASSWORD_RESET OTP rejected
+      // Single-use reset token rejected on reuse
       const reuseRes = await makeRequest('/api/auth/reset-password', {
         method: 'POST',
-        body: {
-          identifier: testEmail,
-          otp: resetOtp,
-          newPassword: 'AnotherPassword!99',
-          confirmPassword: 'AnotherPassword!99',
-        },
+        body: { resetToken, newPassword: 'AnotherPassword!99', confirmPassword: 'AnotherPassword!99' },
       });
       assert.equal(reuseRes.status, 400);
-      assert.equal(reuseRes.data.error.code, 'OTP_EXPIRED');
+      assert.equal(reuseRes.data.error.code, 'INVALID_RESET_TOKEN');
 
-      // New password logs in cleanly
+      // New password works, old password rejected
+      const oldLogin = await makeRequest('/api/auth/login', {
+        method: 'POST',
+        body: { email: testEmail, password: testPassword },
+      });
+      assert.equal(oldLogin.status, 401);
+
       const newLogin = await makeRequest('/api/auth/login', {
         method: 'POST',
-        body: { identifier: testEmail, password: newPassword },
+        body: { email: testEmail, password: newPassword },
       });
       assert.equal(newLogin.status, 200);
       sessionToken = newLogin.data.data.token;
       sessionCookie = newLogin.cookies.split(';')[0];
     });
 
-    await t.test('17. /api/auth/me & Logout session checks work', async () => {
+    await t.test('8. /api/auth/me & Logout session checks work', async () => {
       const bearerMe = await makeRequest('/api/auth/me', {
         headers: { Authorization: `Bearer ${sessionToken}` },
       });
@@ -456,8 +264,6 @@ test('JAMMIT EMAIL-ONLY OTP & AUTHENTICATION TEST SUITE', async (t) => {
       assert.equal(afterLogout.status, 401);
     });
   } finally {
-    resendServer.clearEnv();
-    await resendServer.close();
     await pool.end();
   }
 });

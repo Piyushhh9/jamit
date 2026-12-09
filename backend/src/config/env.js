@@ -53,18 +53,7 @@ export const env = Object.freeze({
       ? process.env.COOKIE_SECURE === 'true'
       : process.env.NODE_ENV === 'production',
 
-  // Email-Only OTP Configuration (5-minute expiry by default)
-  OTP_EXPIRY_MINUTES: Number(process.env.OTP_EXPIRY_MINUTES || 5),
-  OTP_RESEND_COOLDOWN_SECONDS: Number(process.env.OTP_RESEND_COOLDOWN_SECONDS || 30),
-  OTP_MAX_ATTEMPTS: Number(process.env.OTP_MAX_ATTEMPTS || 5),
-  PENDING_REGISTRATION_EXPIRY_MINUTES: Number(process.env.PENDING_REGISTRATION_EXPIRY_MINUTES || 30),
-
-  // Email Delivery (Resend HTTPS API — works on Railway Free Plan)
-  RESEND_API_KEY: (process.env.RESEND_API_KEY || '').trim(),
-  RESEND_FROM: (process.env.RESEND_FROM || process.env.EMAIL_FROM || 'Jammit <onboarding@resend.dev>').trim(),
-  RESEND_API_URL: (process.env.RESEND_API_URL || 'https://api.resend.com/emails').trim(),
-
-  // Notification Email / SMS fallback configuration (Notifications module only)
+  // Notification Email / SMS configuration (Notifications module only)
   EMAIL_MOCK_MODE: process.env.EMAIL_MOCK_MODE !== 'false',
   SMTP_HOST: process.env.SMTP_HOST || '',
   SMTP_PORT: Number(process.env.SMTP_PORT || 587),

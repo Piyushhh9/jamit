@@ -96,20 +96,8 @@ export function AuthProvider({ children }) {
     return authenticatedUser;
   };
 
-  const loginWithPassword = async (identifier, password) => {
-    const response = await authApi.login({ identifier, password });
-    if (response.success && response.data?.user) {
-      return hydrateAfterAuth(response.data.user);
-    }
-    return null;
-  };
-
-  const requestOtp = async (identifier, purpose = 'LOGIN') => {
-    return authApi.requestOtp({ identifier, email: identifier, purpose });
-  };
-
-  const verifyOtp = async (identifier, otp, purpose = 'LOGIN') => {
-    const response = await authApi.verifyOtp({ identifier, email: identifier, otp, purpose });
+  const loginWithPassword = async (emailOrId, password) => {
+    const response = await authApi.login({ email: emailOrId, identifier: emailOrId, password });
     if (response.success && response.data?.user) {
       return hydrateAfterAuth(response.data.user);
     }
@@ -117,31 +105,23 @@ export function AuthProvider({ children }) {
   };
 
   const register = async (userData) => {
-    return authApi.register(userData);
-  };
-
-  const verifyRegistrationOtp = async (payload) => {
-    const response = await authApi.verifyRegistrationOtp(payload);
+    const response = await authApi.register(userData);
     if (response.success && response.data?.user) {
       const authed = await hydrateAfterAuth(response.data.user);
-      return { completed: true, user: authed, nextStep: response.data.nextStep };
+      return { user: authed, nextStep: response.data.nextStep || 'complete_profile' };
     }
-    return { completed: false, data: response.data };
+    return response;
   };
 
-  const forgotPassword = async (identifier) => authApi.forgotPassword({ identifier });
+  const forgotPassword = async ({ email, verificationContact }) =>
+    authApi.forgotPassword({ email, identifier: email, verificationContact });
 
-  const resetPassword = async (identifier, otp, newPassword, confirmPassword) => {
-    const response = await authApi.resetPassword({ identifier, otp, newPassword, confirmPassword });
+  const resetPassword = async ({ resetToken, newPassword, confirmPassword }) => {
+    const response = await authApi.resetPassword({ resetToken, newPassword, confirmPassword });
     if (response.success && response.data?.user) {
       return hydrateAfterAuth(response.data.user);
     }
     return null;
-  };
-
-  const resendOtp = async (arg1, arg2 = 'login') => {
-    const payload = typeof arg1 === 'string' ? { identifier: arg1, purpose: arg2 } : arg1;
-    return authApi.resendOtp(payload);
   };
 
   const logout = async () => {
@@ -183,13 +163,9 @@ export function AuthProvider({ children }) {
         markNotificationRead,
         markAllNotificationsRead,
         loginWithPassword,
-        requestOtp,
-        verifyOtp,
         register,
-        verifyRegistrationOtp,
         forgotPassword,
         resetPassword,
-        resendOtp,
         logout,
       }}
     >

@@ -6,7 +6,7 @@ export const profileModel = {
     const requiredChecks = [
       { key: 'fullName', label: 'Full name', done: Boolean(user?.full_name) },
       { key: 'username', label: 'Unique username', done: Boolean(user?.username) },
-      { key: 'emailVerified', label: 'Verified email', done: Boolean(user?.email_verified_at) },
+      { key: 'email', label: 'Registered email address', done: Boolean(user?.email) },
       { key: 'city', label: 'Operational city (Pune)', done: Boolean(user?.city_id) },
       { key: 'preferredArea', label: 'Preferred area in Pune', done: Boolean(profile?.preferred_area_id || profile?.preferred_area) },
       { key: 'specializations', label: 'Instrument specializations', done: specializations.length > 0 },

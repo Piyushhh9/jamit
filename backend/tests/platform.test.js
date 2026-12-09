@@ -3,11 +3,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { app } from '../src/app.js';
 import { pool } from '../src/config/database.js';
-import { otpService } from '../src/services/otpService.js';
-import { otpModel } from '../src/models/otpModel.js';
 import { paymentModel } from '../src/models/paymentModel.js';
-import { OTP_PURPOSES } from '../src/services/emailOtpService.js';
-import { startResendTestServer } from './helpers/resendTestServer.js';
 
 async function api(path, { method = 'GET', body = null, token = null, headers = {} } = {}) {
   const server = app.listen(0);
@@ -51,34 +47,11 @@ async function createVerifiedUser({ suffix, cityId = 1 }) {
       avatarStyle: 'feminine',
     },
   });
-  assert.equal(regRes.status, 200, `Register failed: ${JSON.stringify(regRes.data)}`);
+  assert.equal(regRes.status, 201, `Register failed: ${JSON.stringify(regRes.data)}`);
 
-  // Verify user does NOT exist in users yet
-  const [preUsers] = await pool.execute(`SELECT id FROM users WHERE username = ?`, [username]);
-  assert.equal(preUsers.length, 0, 'Unverified user must NOT exist in users table');
-
-  // Inject known EMAIL_VERIFICATION OTP hash for verification
-  const code = '246810';
-  const otpHash = otpService.hash(code, OTP_PURPOSES.EMAIL_VERIFICATION, email);
-  await otpModel.createEmailChallenge({
-    pendingRegistrationId: regRes.data.data.pendingRegistrationId,
-    email,
-    purpose: OTP_PURPOSES.EMAIL_VERIFICATION,
-    otpHash,
-  });
-
-  const verRes = await api('/api/auth/verify-registration-otp', {
-    method: 'POST',
-    body: {
-      pendingRegistrationId: regRes.data.data.pendingRegistrationId,
-      identifier: email,
-      otp: code,
-    },
-  });
-  assert.equal(verRes.status, 201, `Verify failed: ${JSON.stringify(verRes.data)}`);
   return {
-    user: verRes.data.data.user,
-    token: verRes.data.data.token,
+    user: regRes.data.data.user,
+    token: regRes.data.data.token,
     username,
     email,
     mobile,
@@ -87,8 +60,6 @@ async function createVerifiedUser({ suffix, cityId = 1 }) {
 }
 
 test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
-  const resendServer = await startResendTestServer();
-  resendServer.applyEnv();
   const tag = Date.now();
   let host;
   let musicianA;
@@ -590,7 +561,14 @@ test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
     assert.equal(refRes.data.data.paymentStatus, 'refunded');
   });
 
-  await t.test('12. Auth flexibility: 10-digit mobile & username login, duplicate check, and OTP resend fallback', async () => {
+  await t.test('12. Auth flexibility: email, 10-digit mobile & username login + duplicate registration check', async () => {
+    const emailLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: { email: host.email, password: host.password },
+    });
+    assert.equal(emailLogin.status, 200);
+    assert.equal(emailLogin.data.data.user.id, host.user.id);
+
     // 10-digit mobile login (without +91)
     const tenDigitMobile = host.mobile.replace('+91', '');
     const mobLogin = await api('/api/auth/login', {
@@ -624,36 +602,6 @@ test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
       },
     });
     assert.equal(dupReg.status, 409);
-
-    // Resend Email OTP recovery after cooldown bypass on a fresh pending registration
-    const freshMobile = `+9198${String(Math.floor(10000000 + Math.random() * 89999999))}`;
-    const freshEmail = `rs_${tag}@jammit.io`;
-    const freshReg = await api('/api/auth/register', {
-      method: 'POST',
-      body: {
-        fullName: 'Resend Fallback Tester',
-        username: `rs_${tag}`.slice(0, 26),
-        mobile: freshMobile,
-        email: freshEmail,
-        dateOfBirth: '1998-03-14',
-        cityId: 1,
-        password: 'TestPassword!123',
-        confirmPassword: 'TestPassword!123',
-        acceptTerms: true,
-      },
-    });
-    assert.equal(freshReg.status, 200);
-    // Age cooldown so resend is permitted immediately
-    await pool.execute(
-      `UPDATE email_otp_challenges SET last_sent_at = DATE_SUB(NOW(), INTERVAL 120 SECOND) WHERE LOWER(email) = ?`,
-      [freshEmail]
-    );
-    const resendRes = await api('/api/auth/resend-otp', {
-      method: 'POST',
-      body: { identifier: freshEmail, purpose: 'EMAIL_VERIFICATION' },
-    });
-    assert.equal(resendRes.status, 200);
-    assert.equal(resendRes.data.data.identifier, freshEmail);
   });
 
   await t.test('13. Profile Area persistence, duplicate instrument guard & Host Jam custom instrument', async () => {
@@ -733,7 +681,5 @@ test('JAMMIT FULL PLATFORM INTEGRATION SUITE', async (t) => {
     assert.equal(customJam.data.data.jam.lookingFor[0].instrument, 'Santoor');
   });
 
-  resendServer.clearEnv();
-  await resendServer.close();
   await pool.end();
 });
